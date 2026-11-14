@@ -119,10 +119,18 @@ export class OrdersTrackingService {
   ) {
     const copy = STATUS_COPY[dto.status];
     if (!copy) throw new BadRequestException('Unknown status');
-    const sale = await this.prisma.sale.findUnique({ where: { id } });
+    const sale = await this.prisma.sale.findUnique({ where: { id }, include: { prescription: { select: { status: true } } } });
     if (!sale) throw new NotFoundException('Order not found');
     if (!ACTIVE.includes(sale.saleStatus)) {
       throw new BadRequestException('This order is already closed.');
+    }
+    // Prescription-only medicines: nothing is packed or sent until a pharmacist approves the prescription
+    if (
+      sale.prescription &&
+      sale.prescription.status !== 'APPROVED' &&
+      ['PACKAGING', 'IN_DELIVERY', 'SUCCESSFUL'].includes(dto.status)
+    ) {
+      throw new BadRequestException('Review and approve the prescription for this order first (Prescriptions tab).');
     }
 
     await this.prisma.$transaction([

@@ -7,7 +7,14 @@ import {
   UploadedFiles,
   Param,
   Delete,
+  Query,
+  Req,
+  UseGuards,
 } from '@nestjs/common';
+import { JwtAuthGuard } from 'src/guards/authGuard.guard';
+import { PermissionsGuard } from 'src/access/permissions.guard';
+import { RequirePermission } from 'src/access/require-permission.decorator';
+import { AuditService } from 'src/access/audit.service';
 import {
   AdjustStockDto,
   ConfirmStockMovementDto,
@@ -28,6 +35,7 @@ export class StockMovementController {
     private readonly stockMovementService: StockMovementService,
     private readonly purchaseService: PurchaseService,
     private readonly adjustmentService: StockAdjustmentService,
+    private readonly audit: AuditService,
     //private readonly DeliveryNoteService: DeliveryNoteService,
   ) {}
 
@@ -82,8 +90,32 @@ export class StockMovementController {
   }
 
   @Post('adjust')
-  async adjust(@Body() dto: AdjustStockDto) {
-    return this.adjustmentService.adjustStock(dto);
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermission('adjust_stock')
+  async adjust(@Req() req: any, @Body() dto: AdjustStockDto) {
+    // The signed-in employee is the one who adjusted, whatever the form sent
+    if (req.user?.id) dto.adjustedBy = req.user.id;
+    const result: any = await this.adjustmentService.adjustStock(dto);
+    const lines: any[] = Array.isArray(result?.data) ? result.data : Array.isArray(result?.data?.results) ? result.data.results : [];
+    await this.audit.log(req, {
+      action: 'STOCK_ADJUSTED',
+      entity: 'Store',
+      entityId: dto.storeId,
+      summary:
+        lines.length > 0
+          ? lines
+              .slice(0, 6)
+              .map((l) => `${l.itemName ?? l.itemId}: ${l.previousQuantity ?? l.before ?? '?'} → ${l.newQuantity ?? l.after ?? '?'}`)
+              .join('; ') + (lines.length > 6 ? ` (+${lines.length - 6} more)` : '')
+          : `Adjusted ${dto.items?.length || 0} item(s)`,
+      details: { items: dto.items, results: lines },
+    });
+    return result;
+  }
+
+  @Get('adjust/batches')
+  async adjustBatches(@Query('storeId') storeId: string, @Query('itemId') itemId: string) {
+    return this.adjustmentService.batchesForAdjustment(storeId, itemId);
   }
 
   @Get('purchases/all')

@@ -17,6 +17,7 @@ import { ClientWalletService } from './wallet.service';
 import { RefundsService } from './refunds.service';
 import { AppPaymentsService } from './payments.service';
 import { CheckoutService } from './checkout.service';
+import { RefillsService } from './refills.service';
 
 /**
  * Customer-app features: prescriptions, pharmacist chat, live order tracking,
@@ -42,6 +43,7 @@ import { CheckoutService } from './checkout.service';
     RefundsService,
     AppPaymentsService,
     CheckoutService,
+    RefillsService,
   ],
   exports: [PushService, PrescriptionsService, ChatService, OrderMailService, RefundsService],
 })

@@ -4,7 +4,8 @@ import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // rawBody: needed to verify signed Marz callbacks (HMAC over the exact bytes received)
+  const app = await NestFactory.create(AppModule, { rawBody: true });
 
   app.use(cookieParser());
 
@@ -18,6 +19,8 @@ async function bootstrap() {
       'http://localhost',
       'https://localhost',
       'capacitor://localhost',
+      // Ocare Portal Windows app
+      'app://portal',
     ],
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     credentials: true,

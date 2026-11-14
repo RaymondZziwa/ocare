@@ -14,6 +14,8 @@ import { SalesModule } from './sales/sales.module';
 import { ReportsModule } from './reports/reports.module';
 import { RoleModule } from './roles/roles.module';
 import { MobileModule } from './mobile/mobile.module';
+import { AccessModule } from './access/access.module';
+import { OperationsModule } from './operations/operations.module';
 @Module({
   imports: [
     ServeStaticModule.forRoot({
@@ -39,6 +41,8 @@ import { MobileModule } from './mobile/mobile.module';
     ReportsModule,
     RoleModule,
     MobileModule,
+    AccessModule,
+    OperationsModule,
   ],
 })
 export class AppModule {}

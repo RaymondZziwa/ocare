@@ -4,6 +4,7 @@ import { PrescriptionsService } from './prescriptions.service';
 import { AppPaymentsService, presentPayment } from './payments.service';
 import { ClientWalletService } from './wallet.service';
 import { OrderMailService } from './order-mail.service';
+import { RefillsService } from './refills.service';
 import { normaliseUgPhone } from './marz.client';
 import {
   DELIVERY_FEE,
@@ -55,6 +56,7 @@ export class CheckoutService {
     private readonly payments: AppPaymentsService,
     private readonly wallet: ClientWalletService,
     private readonly mail: OrderMailService,
+    private readonly refills: RefillsService,
   ) {}
 
   /** Everything the checkout screen needs before the customer chooses */
@@ -110,7 +112,8 @@ export class CheckoutService {
     const total = subtotal + deliveryFee;
 
     // ── Prescription-only medicines ──
-    const prescriptionId = await this.prescriptions.assertCovers(clientId, dto.prescriptionId ?? undefined, itemIds);
+    const cover = await this.prescriptions.coverForOrder(clientId, dto.prescriptionId, itemIds);
+    const prescriptionId = cover.id;
 
     // ── Delivery address (Kampala only) ──
     const deliveryAddress = await this.resolveAddress(clientId, dto);
@@ -166,6 +169,15 @@ export class CheckoutService {
       if (schedule.message) {
         await tx.saleTimeLine.create({ data: { saleId: created.id, state: 'SCHEDULED', note: schedule.message } });
       }
+      if (cover.pending) {
+        await tx.saleTimeLine.create({
+          data: {
+            saleId: created.id,
+            state: 'PRESCRIPTION_REVIEW',
+            note: 'Waiting for a pharmacist to check your prescription. If it is not approved, the order is cancelled and refunded.',
+          },
+        });
+      }
       if (method === 'WALLET') {
         await this.wallet.debit(tx, clientId, {
           type: 'PAYMENT',
@@ -181,6 +193,9 @@ export class CheckoutService {
       }
       return created;
     });
+
+    // Reordering a medicine with a refill reminder restarts its countdown
+    void this.refills.onItemsOrdered(clientId, itemIds);
 
     // ── Mobile money: send the prompt to the phone ──
     let payment: any = null;
@@ -210,7 +225,13 @@ export class CheckoutService {
             ? 'Order saved. The payment could not be started.'
             : 'Approve the payment on your phone'
           : 'Order placed',
-      data: { order: this.presentOrder(fresh), payment, paymentError, schedule: { message: schedule.message, when: schedule.when } },
+      data: {
+        order: this.presentOrder(fresh),
+        payment,
+        paymentError,
+        schedule: { message: schedule.message, when: schedule.when },
+        prescriptionPending: cover.pending,
+      },
     };
   }
 

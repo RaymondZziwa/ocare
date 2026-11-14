@@ -3,6 +3,11 @@ import { existsSync, unlinkSync } from 'fs';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { PushService } from './push.service';
 import { prescriptionFilePath } from './private-storage';
+import { RefundsService } from './refunds.service';
+import { OrderMailService } from './order-mail.service';
+
+const ACTIVE_ORDER = ['AWAITING_PAYMENT', 'PENDING', 'PACKAGING', 'IN_DELIVERY'];
+const orderRef = (id: string) => `ORD-${id.slice(-8).toUpperCase()}`;
 
 export const DEFAULT_PRESCRIPTION_VALID_DAYS = 90;
 
@@ -11,6 +16,8 @@ export class PrescriptionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly push: PushService,
+    private readonly refunds: RefundsService,
+    private readonly mail: OrderMailService,
   ) {}
 
   // ───────────── Customer ─────────────
@@ -30,8 +37,73 @@ export class PrescriptionsService {
     const rows = await this.prisma.prescription.findMany({
       where: { clientId },
       orderBy: { createdAt: 'desc' },
+      include: { sales: { select: { id: true, saleStatus: true, createdAt: true }, orderBy: { createdAt: 'desc' } } },
     });
-    return { status: 200, data: rows.map((r) => this.present(r)) };
+    return {
+      status: 200,
+      data: rows.map((r) => ({
+        ...this.present(r),
+        orders: r.sales.map((o) => ({ id: o.id, ref: orderRef(o.id), saleStatus: o.saleStatus, createdAt: o.createdAt })),
+      })),
+    };
+  }
+
+  /** Customer edits the note on their prescription */
+  async updateNotesForClient(clientId: string, id: string, notes: string) {
+    const p = await this.prisma.prescription.findUnique({ where: { id } });
+    if (!p) throw new NotFoundException('Prescription not found');
+    if (p.clientId !== clientId) throw new ForbiddenException();
+    const updated = await this.prisma.prescription.update({
+      where: { id },
+      data: { notes: String(notes || '').trim().slice(0, 1000) || null },
+    });
+    return { status: 200, message: 'Note saved', data: this.present(updated) };
+  }
+
+  /** Customer deletes a prescription (and its photos). Not allowed while an order still depends on it. */
+  async deleteForClient(clientId: string, id: string) {
+    const p = await this.prisma.prescription.findUnique({ where: { id }, include: { sales: { select: { saleStatus: true } } } });
+    if (!p) throw new NotFoundException('Prescription not found');
+    if (p.clientId !== clientId) throw new ForbiddenException();
+    if (p.sales.some((s) => ACTIVE_ORDER.includes(String(s.saleStatus)))) {
+      throw new BadRequestException('This prescription is attached to an order that is still in progress. You can delete it once the order is done.');
+    }
+    await this.prisma.prescription.delete({ where: { id } });
+    this.removeFiles(p.images);
+    return { status: 200, message: 'Prescription deleted' };
+  }
+
+  /**
+   * Checkout: which prescription covers the prescription-only items in this order.
+   * An approved one lets the order go ahead; one still under review can be attached
+   * and the order waits for the pharmacist (it is cancelled and refunded if rejected).
+   */
+  async coverForOrder(clientId: string, prescriptionId: string | undefined | null, itemIds: string[]) {
+    const rxItems = await this.prisma.item.findMany({
+      where: { id: { in: itemIds }, requiresPrescription: true },
+      select: { id: true, name: true },
+    });
+    if (rxItems.length === 0) return { id: null as string | null, pending: false, rxItemNames: [] as string[] };
+
+    const names = rxItems.map((i) => i.name);
+    if (!prescriptionId) {
+      throw new BadRequestException(`Attach a prescription for: ${names.join(', ')}.`);
+    }
+    const p = await this.prisma.prescription.findUnique({ where: { id: prescriptionId } });
+    if (!p || p.clientId !== clientId) throw new BadRequestException('That prescription was not found on your account.');
+    if (p.status === 'REJECTED') throw new BadRequestException('That prescription was not approved. Attach a different one.');
+    if (p.status === 'APPROVED') {
+      if (p.validUntil && p.validUntil < new Date()) throw new BadRequestException('That prescription has expired. Attach a new one.');
+      const approved = Array.isArray(p.approvedItems) ? (p.approvedItems as string[]) : [];
+      if (approved.length) {
+        const missing = rxItems.filter((i) => !approved.includes(i.id));
+        if (missing.length) {
+          throw new BadRequestException(`That prescription doesn't cover: ${missing.map((i) => i.name).join(', ')}. Attach another one.`);
+        }
+      }
+      return { id: p.id, pending: false, rxItemNames: names };
+    }
+    return { id: p.id, pending: true, rxItemNames: names };
   }
 
   async imagePathForClient(clientId: string, id: string, index: number) {
@@ -120,14 +192,46 @@ export class PrescriptionsService {
       },
     });
 
-    await this.push.notifyClient(p.clientId, {
-      title: dto.status === 'APPROVED' ? 'Prescription approved' : 'Prescription needs attention',
-      body:
-        dto.status === 'APPROVED'
-          ? 'You can now order your prescription medicines.'
-          : dto.reviewNotes?.trim() || 'A pharmacist could not approve your prescription.',
-      route: '/prescriptions',
+    // Orders waiting on this prescription
+    const waiting = await this.prisma.sale.findMany({
+      where: { prescriptionId: id, saleStatus: { in: ['AWAITING_PAYMENT', 'PENDING'] as any } },
+      select: { id: true },
     });
+
+    if (dto.status === 'APPROVED') {
+      for (const o of waiting) {
+        await this.prisma.saleTimeLine.create({
+          data: { saleId: o.id, state: 'PRESCRIPTION_APPROVED', note: 'A pharmacist approved your prescription.' },
+        });
+      }
+      await this.push.notifyClient(p.clientId, {
+        title: 'Prescription approved',
+        body: waiting.length
+          ? `We're preparing ${waiting.length === 1 ? 'your order' : `your ${waiting.length} orders`} now.`
+          : 'You can now order your prescription medicines.',
+        route: waiting.length === 1 ? `/order/${waiting[0].id}` : '/prescriptions',
+      });
+    } else {
+      // Rejected: orders that depended on it are cancelled and any payment goes back instantly
+      const reason = dto.reviewNotes?.trim() || 'Your prescription could not be approved.';
+      for (const o of waiting) {
+        await this.prisma.$transaction([
+          this.prisma.sale.update({ where: { id: o.id }, data: { saleStatus: 'CANCELLED' } }),
+          this.prisma.saleTimeLine.create({ data: { saleId: o.id, state: 'CANCELLED', note: `Prescription not approved: ${reason}` } }),
+        ]);
+        await this.refunds
+          .refundOnCancel(o.id, { destination: 'WALLET', reason: 'Prescription not approved', by: 'staff', employeeId })
+          .catch(() => null);
+        void this.mail.orderUpdate(o.id, 'CANCELLED', { note: `Your prescription could not be approved: ${reason}` });
+      }
+      await this.push.notifyClient(p.clientId, {
+        title: 'Prescription needs attention',
+        body: waiting.length
+          ? `${reason} ${waiting.length === 1 ? 'Your order was' : 'Your orders were'} cancelled and any payment refunded to your wallet.`
+          : reason,
+        route: '/prescriptions',
+      });
+    }
 
     return { status: 200, message: `Prescription ${dto.status.toLowerCase()}`, data: this.present(updated) };
   }

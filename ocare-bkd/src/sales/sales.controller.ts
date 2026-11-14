@@ -9,7 +9,14 @@ import {
   HttpStatus,
   Query,
   Patch,
+  Req,
+  UseGuards,
 } from '@nestjs/common';
+import { JwtAuthGuard } from 'src/guards/authGuard.guard';
+import { PermissionsGuard } from 'src/access/permissions.guard';
+import { RequirePermission } from 'src/access/require-permission.decorator';
+import { AuditService } from 'src/access/audit.service';
+import { PrismaService } from 'src/prisma/prisma.service';
 import { SalesService } from './sales.service';
 import { CreateSaleDto } from 'src/dto/pos.dto';
 import { CreateDraftSaleDto } from 'src/dto/draftSale.dto';
@@ -21,6 +28,8 @@ export class SalesController {
   constructor(
     private readonly salesService: SalesService,
     private readonly systemPosService: SystemPosService,
+    private readonly audit: AuditService,
+    private readonly prisma: PrismaService,
   ) {}
 
   @Post('create')
@@ -37,14 +46,57 @@ export class SalesController {
 
   @Patch('system-sale/:id')
   @HttpCode(HttpStatus.OK)
-  async updateSystemSale(@Param('id') id: string, @Body() updateSaleDto: CreateSystemSaleDto) {
-    return this.systemPosService.updateSale(id, updateSaleDto);
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermission('edit_sales')
+  async updateSystemSale(@Req() req: any, @Param('id') id: string, @Body() updateSaleDto: CreateSystemSaleDto) {
+    const before = await this.saleSnapshot(id);
+    const result = await this.systemPosService.updateSale(id, updateSaleDto);
+    const after = await this.saleSnapshot(id);
+    await this.audit.log(req, {
+      action: 'SALE_EDITED',
+      entity: 'ShopSale',
+      entityId: id,
+      summary: `Edited sale ${before?.saleNumber || id}: total ${fmt(before?.total)} → ${fmt(after?.total)}`,
+      details: { before, after },
+    });
+    return result;
   }
 
   @Delete('system-sale/:id')
   @HttpCode(HttpStatus.OK)
-  async deleteSystemSale(@Param('id') id: string) {
-    return this.systemPosService.deleteSale(id);
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermission('delete_sales')
+  async deleteSystemSale(@Req() req: any, @Param('id') id: string) {
+    const before = await this.saleSnapshot(id);
+    const result = await this.systemPosService.deleteSale(id);
+    await this.audit.log(req, {
+      action: 'SALE_DELETED',
+      entity: 'ShopSale',
+      entityId: id,
+      summary: `Deleted sale ${before?.saleNumber || id} (${fmt(before?.total)}, ${before?.paymentMethod || '—'})`,
+      details: { before },
+    });
+    return result;
+  }
+
+  /** What the sale looked like, for the audit log. */
+  private async saleSnapshot(id: string) {
+    try {
+      return await this.prisma.shopSale.findUnique({
+        where: { id },
+        select: {
+          saleNumber: true,
+          total: true,
+          discount: true,
+          paymentMethod: true,
+          createdAt: true,
+          servedBy: true,
+          items: { select: { itemId: true, quantity: true, unitPrice: true, total: true, item: { select: { name: true } } } },
+        },
+      });
+    } catch {
+      return null;
+    }
   }
 
   @Get('system-sales')
@@ -94,8 +146,14 @@ export class SalesController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.OK)
-  async deleteSale(@Param('id') id: string) {
-    return this.salesService.remove(id);
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermission('delete_sales')
+  async deleteSale(@Req() req: any, @Param('id') id: string) {
+    return this.audit.wrap(
+      req,
+      { action: 'SALE_DELETED', entity: 'Sale', entityId: id, summary: `Deleted sale ${id}` },
+      () => this.salesService.remove(id),
+    );
   }
 
   // @Patch(':id')
@@ -105,3 +163,5 @@ export class SalesController {
   // }
 
 }
+
+const fmt = (v: unknown) => (v == null ? '—' : `UGX ${Number(v).toLocaleString()}`);

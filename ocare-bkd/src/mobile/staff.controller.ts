@@ -20,12 +20,15 @@ import { PrescriptionsService } from './prescriptions.service';
 import { ChatService } from './chat.service';
 import { OrdersTrackingService, type TrackStatus } from './orders-tracking.service';
 import { RefundsService, type RefundDestination } from './refunds.service';
+import { PermissionsGuard } from 'src/access/permissions.guard';
+import { RequirePermission } from 'src/access/require-permission.decorator';
+import { AuditService } from 'src/access/audit.service';
 
 type StaffReq = { user: { id: string } };
 
 /** Pharmacy Desk endpoints for the staff Portal (employee login required). */
 @Controller('api/staff')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class StaffDeskController {
   constructor(
     private readonly prisma: PrismaService,
@@ -33,6 +36,7 @@ export class StaffDeskController {
     private readonly chat: ChatService,
     private readonly orders: OrdersTrackingService,
     private readonly refunds: RefundsService,
+    private readonly audit: AuditService,
   ) {}
 
   @Get('desk/summary')
@@ -65,12 +69,23 @@ export class StaffDeskController {
   }
 
   @Patch('prescriptions/:id/review')
+  @RequirePermission('review_prescriptions')
   review(
     @Req() req: StaffReq,
     @Param('id') id: string,
     @Body() dto: { status: 'APPROVED' | 'REJECTED'; reviewNotes?: string; approvedItemIds?: string[]; validDays?: number },
   ) {
-    return this.prescriptions.review(id, req.user.id, dto);
+    return this.audit.wrap(
+      req,
+      {
+        action: dto?.status === 'APPROVED' ? 'PRESCRIPTION_APPROVED' : 'PRESCRIPTION_REJECTED',
+        entity: 'Prescription',
+        entityId: id,
+        summary: `${dto?.status === 'APPROVED' ? 'Approved' : 'Rejected'} prescription${dto?.reviewNotes ? ` — ${dto.reviewNotes}` : ''}`,
+        details: dto,
+      },
+      () => this.prescriptions.review(id, req.user.id, dto),
+    );
   }
 
   // ───── Prescription-only products ─────
@@ -86,8 +101,19 @@ export class StaffDeskController {
   }
 
   @Patch('items/:id/prescription')
-  async setPrescription(@Param('id') id: string, @Body() dto: { requiresPrescription: boolean }) {
-    await this.prisma.item.update({ where: { id }, data: { requiresPrescription: !!dto.requiresPrescription } });
+  @RequirePermission('review_prescriptions')
+  async setPrescription(@Req() req: StaffReq, @Param('id') id: string, @Body() dto: { requiresPrescription: boolean }) {
+    const item = await this.prisma.item.update({
+      where: { id },
+      data: { requiresPrescription: !!dto.requiresPrescription },
+      select: { name: true },
+    });
+    await this.audit.log(req, {
+      action: 'ITEM_RX_FLAG_CHANGED',
+      entity: 'Item',
+      entityId: id,
+      summary: `${item.name}: ${dto.requiresPrescription ? 'now prescription-only' : 'no longer needs a prescription'}`,
+    });
     return { status: 200, message: dto.requiresPrescription ? 'Marked as prescription-only' : 'No prescription needed' };
   }
 
@@ -126,18 +152,29 @@ export class StaffDeskController {
     @Body()
     dto: { status: TrackStatus; note?: string; riderName?: string; riderPhone?: string; estimatedDeliveryAt?: string },
   ) {
-    return this.orders.updateStatus(id, dto, req.user?.id);
+    return this.audit.wrap(
+      req,
+      {
+        action: 'ORDER_STATUS_CHANGED',
+        entity: 'Sale',
+        entityId: id,
+        summary: `App order → ${dto?.status}${dto?.note ? ` — ${dto.note}` : ''}`,
+        details: dto,
+      },
+      () => this.orders.updateStatus(id, dto, req.user?.id),
+    );
   }
 
   // ───── Refunds ─────
   @Post('orders/:id/refund')
   @HttpCode(HttpStatus.OK)
-  refund(
+  @RequirePermission('issue_refunds')
+  async refund(
     @Req() req: StaffReq,
     @Param('id') id: string,
     @Body() dto: { amount?: number; destination: RefundDestination; reason: string; phone?: string },
   ) {
-    return this.refunds.refund({
+    const result = await this.refunds.refund({
       saleId: id,
       amount: dto?.amount != null && dto.amount !== ('' as any) ? Number(dto.amount) : undefined,
       destination: dto?.destination,
@@ -146,6 +183,15 @@ export class StaffDeskController {
       requestedBy: 'staff',
       employeeId: req.user?.id,
     });
+    const r: any = (result as any)?.data || {};
+    await this.audit.log(req, {
+      action: 'REFUND_ISSUED',
+      entity: 'Sale',
+      entityId: id,
+      summary: `Refund ${r.amount != null ? `UGX ${Number(r.amount).toLocaleString()}` : dto?.amount ? `UGX ${Number(dto.amount).toLocaleString()}` : '(full)'} to ${dto?.destination} — ${dto?.reason || 'no reason'}`,
+      details: { ...dto, refundId: r.id, status: r.status },
+    });
+    return result;
   }
 
   @Get('refunds')

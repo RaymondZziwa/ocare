@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   Query,
   Req,
@@ -28,6 +29,7 @@ import { CheckoutService, type CheckoutDto, type PayMethod } from './checkout.se
 import { AppPaymentsService } from './payments.service';
 import { ClientWalletService } from './wallet.service';
 import type { RefundDestination } from './refunds.service';
+import { RefillsService } from './refills.service';
 
 type ClientReq = { client: AuthedClient };
 
@@ -44,6 +46,7 @@ export class ClientAppController {
     private readonly checkout: CheckoutService,
     private readonly payments: AppPaymentsService,
     private readonly wallet: ClientWalletService,
+    private readonly refills: RefillsService,
   ) {}
 
   // ───── Push notification devices ─────
@@ -91,6 +94,16 @@ export class ClientAppController {
     const path = await this.prescriptions.imagePathForClient(req.client.id, id, index);
     res.setHeader('Cache-Control', 'private, max-age=300');
     return res.sendFile(path);
+  }
+
+  @Patch('prescriptions/:id')
+  updatePrescription(@Req() req: ClientReq, @Param('id') id: string, @Body() dto: { notes?: string }) {
+    return this.prescriptions.updateNotesForClient(req.client.id, id, dto?.notes || '');
+  }
+
+  @Delete('prescriptions/:id')
+  deletePrescription(@Req() req: ClientReq, @Param('id') id: string) {
+    return this.prescriptions.deleteForClient(req.client.id, id);
   }
 
   // ───── Chat with a pharmacist ─────
@@ -179,5 +192,34 @@ export class ClientAppController {
   @HttpCode(HttpStatus.OK)
   deleteAccount(@Req() req: ClientReq, @Body() dto: { password?: string }) {
     return this.account.deleteAccount(req.client.id, dto?.password);
+  }
+
+  // ───── Refill reminders ─────
+  @Get('refills')
+  refillList(@Req() req: ClientReq) {
+    return this.refills.list(req.client.id);
+  }
+
+  @Post('refills')
+  @HttpCode(HttpStatus.OK)
+  refillUpsert(
+    @Req() req: ClientReq,
+    @Body() dto: { itemId: string; intervalDays: number; quantity?: number; startDate?: string; notes?: string },
+  ) {
+    return this.refills.upsert(req.client.id, dto);
+  }
+
+  @Patch('refills/:id')
+  refillUpdate(
+    @Req() req: ClientReq,
+    @Param('id') id: string,
+    @Body() dto: { intervalDays?: number; quantity?: number; active?: boolean; notes?: string; snoozeDays?: number; nextDueAt?: string },
+  ) {
+    return this.refills.update(req.client.id, id, dto);
+  }
+
+  @Delete('refills/:id')
+  refillRemove(@Req() req: ClientReq, @Param('id') id: string) {
+    return this.refills.remove(req.client.id, id);
   }
 }

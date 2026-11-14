@@ -84,7 +84,14 @@ export class AdjustStockDto {
 
   items!: {
     itemId: string;
+    /**
+     * set    = quantity is the counted total for this batch in this store (default)
+     * add    = quantity is added to what is there
+     * remove = quantity is taken away
+     */
+    mode?: 'set' | 'add' | 'remove';
     quantity: number;
+    reason?: string;
 
     batch: {
       number: string;

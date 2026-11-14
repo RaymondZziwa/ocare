@@ -107,10 +107,20 @@ export class SystemPosService {
     return { subtotal, discount, total: subtotal - discount };
   }
 
+  /** A sale already recorded with this till id (offline sync or a retried request). */
+  private async alreadyRecorded(offlineRef?: string) {
+    if (!offlineRef) return null;
+    const sale = await this.prisma.shopSale.findUnique({ where: { offlineRef } });
+    return sale ? { status: 200, message: 'Sale already recorded.', data: sale, duplicate: true } : null;
+  }
+
   async saveSale(dto: CreateSystemSaleDto) {
     if (dto.paymentMethod !== 'cash' && dto.paymentMethod !== 'pesapal') {
       throw new BadRequestException('Only cash sales are currently supported.');
     }
+    dto.offlineRef = dto.offlineRef?.trim().slice(0, 64) || undefined;
+    const existing = await this.alreadyRecorded(dto.offlineRef);
+    if (existing) return existing;
 
     /**
      * ----------------------------------------
@@ -271,7 +281,8 @@ export class SystemPosService {
      */
     const saleNumber = `SAL-${new Date().getFullYear()}-${randomUUID().slice(0, 8).toUpperCase()}`;
 
-    return this.prisma.$transaction(async (tx) => {
+    try {
+    return await this.prisma.$transaction(async (tx) => {
       const payment = await tx.salePayment.create({
         data: {
           cashierId: dto.soldBy,
@@ -283,6 +294,8 @@ export class SystemPosService {
       const sale = await tx.shopSale.create({
         data: {
           saleNumber,
+
+          offlineRef: dto.offlineRef,
 
           customerId: dto.customerId,
 
@@ -367,6 +380,14 @@ export class SystemPosService {
         data: sale,
       };
     });
+    } catch (err: any) {
+      // Two copies of the same offline sale arrived at once: the other one won
+      if (err?.code === 'P2002' && dto.offlineRef) {
+        const existing = await this.alreadyRecorded(dto.offlineRef);
+        if (existing) return existing;
+      }
+      throw err;
+    }
   }
 
   async updateSale(saleId: string, dto: CreateSystemSaleDto) {

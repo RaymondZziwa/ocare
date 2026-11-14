@@ -90,4 +90,9 @@ export class CreateSystemSaleDto {
   @IsOptional()
   @IsString()
   draftId?: string;
+
+  /** Id made on the till for this sale. Sending the same sale twice (offline sync, retries) records it once. */
+  @IsOptional()
+  @IsString()
+  offlineRef?: string;
 }

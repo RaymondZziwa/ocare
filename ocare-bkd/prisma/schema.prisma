@@ -217,6 +217,7 @@ model Store {
   purchases Purchase[]
   shopSales ShopSale[]
   draftInvoices DraftInvoice[]
+  dailyCloseOuts DailyCloseOut[]
 }
 
 model Unit {
@@ -354,6 +355,7 @@ model Item {
   @@map("items")
   purchaseItems PurchaseItem[]
   saleItems SaleItem[]
+  refillReminders RefillReminder[]
 }
 
 model ProductInventory {
@@ -454,6 +456,7 @@ model Client {
   wallet      ClientWallet?
   appPayments AppPayment[]
   refunds     Refund[]
+  refillReminders RefillReminder[]
 }
 
 model ClientOtp {
@@ -858,6 +861,9 @@ model ShopSale {
 
   saleNumber String @unique
 
+  /// Id the till made up for this sale (offline sales); a repeat with the same id is ignored
+  offlineRef String? @unique
+
   customerId String?
   customer Client? @relation(fields: [customerId], references: [id], onDelete: SetNull)
 
@@ -1168,4 +1174,67 @@ model Refund {
   @@index([clientId, createdAt])
   @@index([status, createdAt])
   @@map("refunds")
+}
+
+// ───────────── Audit log (who did what on sensitive actions) ─────────────
+model AuditLog {
+  id           String   @id @default(uuid())
+  employeeId   String?
+  employeeName String?
+  roleName     String?
+  action       String // REFUND_ISSUED, STOCK_ADJUSTED, SALE_EDITED, SALE_DELETED, DAY_CLOSED, ...
+  entity       String
+  entityId     String?
+  summary      String   @db.Text
+  details      Json?
+  ip           String?
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([action, createdAt])
+  @@index([employeeId, createdAt])
+  @@index([entity, entityId])
+  @@map("audit_logs")
+}
+
+// ───────────── Daily close-out (end-of-day cash-up per store) ─────────────
+model DailyCloseOut {
+  id           String   @id @default(uuid())
+  date         DateTime @db.Date // the trading day (Kampala time)
+  storeId      String
+  store        Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  closedBy     String
+  closedByName String
+  expectedCash Decimal  @db.Decimal(12, 2)
+  countedCash  Decimal  @db.Decimal(12, 2)
+  variance     Decimal  @db.Decimal(12, 2) // counted - expected
+  totals       Json // snapshot of the report at close time
+  notes        String?  @db.Text
+  updatedAt    DateTime @updatedAt
+  createdAt    DateTime @default(now())
+
+  @@unique([storeId, date])
+  @@index([date])
+  @@map("daily_close_outs")
+}
+
+// ───────────── Refill reminders (customer app) ─────────────
+model RefillReminder {
+  id             String    @id @default(uuid())
+  clientId       String
+  client         Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  itemId         String
+  item           Item      @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  quantity       Int       @default(1)
+  intervalDays   Int
+  nextDueAt      DateTime
+  active         Boolean   @default(true)
+  lastNotifiedAt DateTime?
+  notes          String?
+  updatedAt      DateTime  @updatedAt
+  createdAt      DateTime  @default(now())
+
+  @@unique([clientId, itemId])
+  @@index([active, nextDueAt])
+  @@map("refill_reminders")
 }

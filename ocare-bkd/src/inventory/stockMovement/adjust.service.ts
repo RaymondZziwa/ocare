@@ -86,11 +86,9 @@ export class StockAdjustmentService {
          *
          * quantity represents the NEW quantity.
          */
-        if (
-          adjustment.quantity === undefined ||
-          adjustment.quantity === null ||
-          adjustment.quantity < 0
-        ) {
+        const mode = adjustment.mode === 'add' || adjustment.mode === 'remove' ? adjustment.mode : 'set';
+        const qty = Number(adjustment.quantity);
+        if (!Number.isFinite(qty) || qty < 0 || (mode !== 'set' && qty === 0)) {
           throw new BadRequestException(
             `Invalid quantity for item ${adjustment.itemId}.`,
           );
@@ -162,7 +160,7 @@ export class StockAdjustmentService {
          * Batch quantity is specific to a store.
          */
 
-        const batchInventory = await tx.batchInventory.findUnique({
+        let batchInventory = await tx.batchInventory.findUnique({
           where: {
             batchId_storeId: {
               batchId: batch.id,
@@ -171,10 +169,16 @@ export class StockAdjustmentService {
           },
         });
 
+        // Adding stock of a known batch to a store that didn't hold it yet
         if (!batchInventory) {
-          throw new NotFoundException(
-            `Batch "${batch.number}" has no inventory record in "${store.name}".`,
-          );
+          if (mode === 'remove' || (mode === 'set' && qty === 0)) {
+            throw new NotFoundException(
+              `Batch "${batch.number}" has no stock in "${store.name}" to remove.`,
+            );
+          }
+          batchInventory = await tx.batchInventory.create({
+            data: { batchId: batch.id, storeId: dto.storeId, quantity: 0 },
+          });
         }
 
         /**
@@ -185,7 +189,14 @@ export class StockAdjustmentService {
 
         const previousQuantity = batchInventory.quantity;
 
-        const newQuantity = adjustment.quantity;
+        const newQuantity =
+          mode === 'add' ? previousQuantity + qty : mode === 'remove' ? previousQuantity - qty : qty;
+
+        if (newQuantity < 0) {
+          throw new BadRequestException(
+            `Can't remove ${qty} of "${item.name}" (batch ${batch.number}): only ${previousQuantity} in "${store.name}".`,
+          );
+        }
 
         const difference = newQuantity - previousQuantity;
 
@@ -325,7 +336,7 @@ export class StockAdjustmentService {
             source: 'Stock Adjustment',
 
             description:
-              dto.notes ||
+              [adjustment.reason, dto.notes].filter(Boolean).join(' · ') ||
               `Stock adjusted from ${previousQuantity} to ${newQuantity}.`,
 
             recordedBy: dto.adjustedBy,
@@ -371,5 +382,25 @@ export class StockAdjustmentService {
         data: results,
       };
     });
+  }
+
+  /** Batches of an item and how many of each are in a store (for the adjustment form) */
+  async batchesForAdjustment(storeId: string, itemId: string) {
+    if (!storeId || !itemId) throw new BadRequestException('Choose a store and an item.');
+    const batches = await this.prisma.batch.findMany({
+      where: { itemId },
+      orderBy: { expiryDate: 'asc' },
+      include: { batchInventories: { where: { storeId }, select: { quantity: true } } },
+    });
+    return {
+      status: 200,
+      data: batches.map((b) => ({
+        id: b.id,
+        number: b.number,
+        expiryDate: b.expiryDate,
+        quantity: b.batchInventories[0]?.quantity ?? 0,
+        inStore: b.batchInventories.length > 0,
+      })),
+    };
   }
 }
