@@ -16,6 +16,7 @@ import { RoleModule } from './roles/roles.module';
 import { MobileModule } from './mobile/mobile.module';
 import { AccessModule } from './access/access.module';
 import { OperationsModule } from './operations/operations.module';
+import { PrismaModule } from './prisma/prisma.module';
 @Module({
   imports: [
     ServeStaticModule.forRoot({
@@ -29,6 +30,7 @@ import { OperationsModule } from './operations/operations.module';
     ConfigModule.forRoot({
       isGlobal: true, // Makes ConfigService available everywhere without re-importing
     }),
+    PrismaModule, // one shared database client for the whole app
     AuthModule,
     WebAppModule,
     FinanceModule,

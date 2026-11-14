@@ -6,7 +6,6 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { PrismaModule } from '../prisma/prisma.module';
-import { PrismaService } from 'src/prisma/prisma.service';
 import { HttpModule } from '@nestjs/axios';
 import { JwtRefreshStrategy } from 'src/guards/jwt-refresh.strategy';
 import { JwtStrategy } from 'src/guards/jwt.strategy';
@@ -27,7 +26,7 @@ import { JwtStrategy } from 'src/guards/jwt.strategy';
     ConfigModule, // Make sure ConfigModule is imported
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, JwtRefreshStrategy, PrismaService],
+  providers: [AuthService, JwtStrategy, JwtRefreshStrategy],
   exports: [AuthService],
 })
 export class AuthModule {}

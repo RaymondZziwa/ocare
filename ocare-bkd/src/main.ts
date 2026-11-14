@@ -7,6 +7,9 @@ async function bootstrap() {
   // rawBody: needed to verify signed Marz callbacks (HMAC over the exact bytes received)
   const app = await NestFactory.create(AppModule, { rawBody: true });
 
+  // Close the database pool cleanly when the process is restarted/stopped (pm2, deploys)
+  app.enableShutdownHooks();
+
   app.use(cookieParser());
 
   app.enableCors({

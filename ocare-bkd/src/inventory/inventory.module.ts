@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
 import { ItemCategoryController } from './itemCategories/itemCategories.controller';
 import { ItemCategoryService } from './itemCategories/itemCateogries.service';
 import { ItemController } from './items/items.controller';
@@ -51,7 +50,6 @@ import { BatchService } from './batches/batch.service';
     BatchService,
     BrandService,
     ItemCategoryService,
-    PrismaService,
     ItemService,
     StockMovementService,
     StoreService,

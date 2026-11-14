@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 import { SalesService } from './sales.service';
 import { SalesController } from './sales.controller';
-import { PrismaService } from 'src/prisma/prisma.service';
 import { ConfigModule } from '@nestjs/config';
 import { HttpModule } from '@nestjs/axios';
 //import { MarzController } from './marz/marz.controller';
@@ -18,7 +17,6 @@ import { SystemPosService } from './systemPos.service';
   imports: [ConfigModule, HttpModule, ClientModule, AppOrdersModule],
   controllers: [SalesController /*, MarzController*/],
   providers: [
-    PrismaService,
     SalesService,
     //MarzPayService,
     ResendMailService,

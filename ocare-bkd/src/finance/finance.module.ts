@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { PrismaService } from 'src/prisma/prisma.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { ChannelController } from './channels/channel.controller';
@@ -23,7 +22,6 @@ import { VerificationService } from 'src/web-app/auth/verification.service';
   providers: [
     WalletService,
     ChannelService,
-    PrismaService,
     JwtService,
     ConfigService,
     // TransactionService,

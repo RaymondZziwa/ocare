@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { PrismaService } from 'src/prisma/prisma.service';
 import { AuthController } from './auth/webAuth.controller';
 import { AuthService } from './auth/webAuthService.service';
 import { JwtService } from '@nestjs/jwt';
@@ -14,7 +13,6 @@ import { AddressController } from './auth/address.controller';
   controllers: [AuthController, AddressController],
   providers: [
     AuthService,
-    PrismaService,
     JwtService,
     ResendMailService,
     ConfigService,

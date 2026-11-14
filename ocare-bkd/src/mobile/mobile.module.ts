@@ -1,7 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { PrismaService } from 'src/prisma/prisma.service';
 import { ClientAuthGuard } from './client-auth.guard';
 import { PushService } from './push.service';
 import { PrescriptionsService } from './prescriptions.service';
@@ -29,7 +28,6 @@ import { RefillsService } from './refills.service';
   imports: [ConfigModule],
   controllers: [ClientAppController, StaffDeskController, PaymentsCallbackController],
   providers: [
-    PrismaService,
     JwtService,
     ClientAuthGuard,
     PushService,

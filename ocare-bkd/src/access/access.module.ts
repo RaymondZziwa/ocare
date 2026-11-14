@@ -1,5 +1,4 @@
 import { Global, Module } from '@nestjs/common';
-import { PrismaService } from 'src/prisma/prisma.service';
 import { AuditService } from './audit.service';
 import { PermissionsGuard } from './permissions.guard';
 import { AccessBootstrap } from './access.bootstrap';
@@ -9,7 +8,7 @@ import { AccessController } from './access.controller';
 @Global()
 @Module({
   controllers: [AccessController],
-  providers: [PrismaService, AuditService, PermissionsGuard, AccessBootstrap],
+  providers: [AuditService, PermissionsGuard, AccessBootstrap],
   exports: [AuditService, PermissionsGuard],
 })
 export class AccessModule {}
