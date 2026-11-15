@@ -34,6 +34,12 @@ export class PosMomoService implements OnModuleInit {
   ) {}
 
   onModuleInit() {
+    // This wallet only holds Marz mobile-money takings. It must never be the general
+    // "sales wallet" (Finance → Wallets), which other features treat differently.
+    void this.prisma.wallet
+      .updateMany({ where: { purpose: POS_WALLET_PURPOSE, isForSales: true }, data: { isForSales: false } })
+      .catch(() => undefined);
+
     this.payments.registerCallbackHandler(async (reference, outcome, reason, payload) => {
       if (!reference.startsWith(REF_PREFIX)) return false;
       const p = await this.prisma.posMomoPayment.findUnique({ where: { reference } });
@@ -158,6 +164,12 @@ export class PosMomoService implements OnModuleInit {
     });
     if (claimed.count !== 1) return;
     const p = (await this.prisma.posMomoPayment.findUnique({ where: { id } }))!;
+    // Only money Marz actually collected reaches the wallet
+    if (!p.marzUuid && !p.providerRef && !p.rawCallback) {
+      this.logger.error(`POS momo ${p.id} marked paid without a Marz transaction — not credited`);
+      await this.prisma.posMomoPayment.update({ where: { id }, data: { status: 'FAILED', failureReason: 'No Marz transaction found' } });
+      return;
+    }
 
     let saleId: string | null = null;
     try {
@@ -184,7 +196,7 @@ export class PosMomoService implements OnModuleInit {
     const found = await tx.wallet.findFirst({ where: { purpose: POS_WALLET_PURPOSE } });
     if (found) return found;
     return tx.wallet.create({
-      data: { name: 'Mobile Money Sales', purpose: POS_WALLET_PURPOSE, isForSales: true, canBeDeleted: false },
+      data: { name: 'Mobile Money Sales (Marz)', purpose: POS_WALLET_PURPOSE, isForSales: false, canBeDeleted: false },
     });
   }
 

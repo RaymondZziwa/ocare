@@ -1,3 +1,8 @@
+// Every "today", "this week" and "this month" in the API is a Kampala day, whatever clock the
+// server runs on (servers are usually UTC, which made the dashboard and reports start the day at
+// 3am while the daily close-out started at midnight). Override with APP_TIMEZONE if needed.
+process.env.TZ = process.env.APP_TIMEZONE || 'Africa/Kampala';
+
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
 import compression from 'compression';
