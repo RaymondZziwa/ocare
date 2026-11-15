@@ -8,12 +8,12 @@ import { parsePackSpec } from './packs';
 
 export type ImportKind = 'stock' | 'customers' | 'suppliers';
 
-interface RowError {
+export interface RowError {
   row: number;
   message: string;
 }
 
-interface ParsedSheet<T> {
+export interface ParsedSheet<T> {
   rows: Array<T & { _row: number }>;
   errors: RowError[];
 }
@@ -22,7 +22,7 @@ interface ParsedSheet<T> {
 const EXAMPLE_NAMES = new Set(['Paracetamol 500mg Tablets', 'Amoxicillin 500mg Capsules']);
 
 // ───────────── Column definitions (also used to build the template) ─────────────
-type Col = { key: string; header: string; required?: boolean; note: string; example: string | number; width?: number };
+export type Col = { key: string; header: string; required?: boolean; note: string; example: string | number; width?: number };
 
 export const STOCK_COLUMNS: Col[] = [
   { key: 'name', header: 'Item name*', required: true, note: 'Name as it should appear on the till and receipt', example: 'Paracetamol 500mg Tablets', width: 32 },
