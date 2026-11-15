@@ -156,12 +156,10 @@ export class SalesService {
 
     // 2️⃣ Check stock availability
     for (const saleItem of items) {
-      console.log(saleItem);
       const key = `${saleItem.id}-${saleItem.unitId}`;
       const inventory = inventoryMap.get(key);
 
       if (!inventory || inventory.qty < saleItem.quantity) {
-        console.log(inventory?.qty, saleItem.quantity);
         throw new BadRequestException(
           `Insufficient stock for item "${saleItem.name}". Available: ${inventory?.qty ?? 0}, Required: ${saleItem.quantity}`,
         );

@@ -146,51 +146,53 @@ export class ItemService {
       };
     }
 
+    // Only what the POS shows: items with stock here, and their unexpired batches that
+    // still have stock in THIS store. (It used to load every batch with nested store rows
+    // and print the whole result to the log on each POS load and after every sale.)
+    const now = new Date();
     const items = await this.prismaService.productInventory.findMany({
-      where: {
-        storeId,
-        qty: {
-          gt: 0,
-        },
-      },
-
-      include: {
+      where: { storeId, qty: { gt: 0 } },
+      select: {
+        qty: true,
+        unit: true,
         item: {
-          include: {
+          select: {
+            id: true,
+            name: true,
             category: true,
-
+            sku: true,
+            barcode: true,
+            genericName: true,
+            quickKey: true,
+            packs: { select: { id: true, name: true, factor: true, sellingPrice: true, wholesalePrice: true, barcode: true }, orderBy: { factor: 'desc' } },
+            requiresPrescription: true,
+            controlled: true,
             batches: {
-              include: {
-                brand: true,
-
-                batchInventories: {
-                  where: {
-                    storeId,
-                    quantity: {
-                      gt: 0,
-                    },
-                  },
-
-                  include: {
-                    store: true,
-                  },
-                },
-              },
               where: {
-                expiryDate: {
-                  gt: new Date(),
+                expiryDate: { gt: now },
+                batchInventories: { some: { storeId, quantity: { gt: 0 } } },
+              },
+              select: {
+                id: true,
+                number: true,
+                barcode: true,
+                expiryDate: true,
+                buyingPrice: true,
+                sellingPrice: true,
+                wholesalePrice: true,
+                brand: { select: { name: true } },
+                batchInventories: {
+                  where: { storeId, quantity: { gt: 0 } },
+                  select: { quantity: true },
+                  take: 1,
                 },
               },
+              orderBy: { expiryDate: 'asc' },
             },
           },
         },
-
-        store: true,
-        unit: true,
       },
     });
-
-    console.log('items', items);
 
     const formattedItems = items.map((product: any) => {
       const batches = product.item?.batches
@@ -200,6 +202,7 @@ export class ItemService {
           return {
             batchId: batch.id,
             batchNumber: batch.number,
+            barcode: batch.barcode,
             expiryDate: batch.expiryDate,
             brand: batch.brand?.name,
             buyingPrice: batch.buyingPrice,
@@ -214,6 +217,13 @@ export class ItemService {
         id: product.item?.id,
         name: product.item?.name,
         category: product.item?.category,
+        sku: product.item?.sku,
+        barcode: product.item?.barcode,
+        genericName: product.item?.genericName,
+        quickKey: !!product.item?.quickKey,
+        packs: (product.item?.packs || []).map((p: any) => ({ ...p, sellingPrice: p.sellingPrice == null ? null : Number(p.sellingPrice), wholesalePrice: p.wholesalePrice == null ? null : Number(p.wholesalePrice) })),
+        requiresPrescription: !!product.item?.requiresPrescription,
+        controlled: !!product.item?.controlled,
         unit: product.unit,
         // ProductInventory summary
         totalQuantity: product.qty,

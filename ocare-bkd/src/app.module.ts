@@ -17,6 +17,7 @@ import { MobileModule } from './mobile/mobile.module';
 import { AccessModule } from './access/access.module';
 import { OperationsModule } from './operations/operations.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { MegaposModule } from './megapos/megapos.module';
 @Module({
   imports: [
     ServeStaticModule.forRoot({
@@ -45,6 +46,7 @@ import { PrismaModule } from './prisma/prisma.module';
     MobileModule,
     AccessModule,
     OperationsModule,
+    MegaposModule,
   ],
 })
 export class AppModule {}

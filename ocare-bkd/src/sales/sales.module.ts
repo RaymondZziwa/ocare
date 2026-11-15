@@ -26,5 +26,6 @@ import { SystemPosService } from './systemPos.service';
     QuotationService,
     SystemPosService,
   ],
+  exports: [SystemPosService],
 })
 export class SalesModule {}

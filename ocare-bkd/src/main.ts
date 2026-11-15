@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
+import compression from 'compression';
 
 import { AppModule } from './app.module';
 
@@ -10,6 +11,8 @@ async function bootstrap() {
   // Close the database pool cleanly when the process is restarted/stopped (pm2, deploys)
   app.enableShutdownHooks();
 
+  // gzip API responses (stock lists, reports) — much faster on slow connections
+  app.use(compression({ threshold: 1024 }));
   app.use(cookieParser());
 
   app.enableCors({

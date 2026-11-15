@@ -65,7 +65,6 @@ export class StockMovementController {
     @UploadedFiles() files: Express.Multer.File[],
     @Body() dto: CreateStockMovementDto,
   ) {
-    console.log(dto);
     return this.stockMovementService.create(files, dto);
   }
 

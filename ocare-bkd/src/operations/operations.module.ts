@@ -7,5 +7,6 @@ import { CloseOutService } from './close-out.service';
 @Module({
   controllers: [OperationsController],
   providers: [StockAlertsService, CloseOutService],
+  exports: [StockAlertsService, CloseOutService],
 })
 export class OperationsModule {}

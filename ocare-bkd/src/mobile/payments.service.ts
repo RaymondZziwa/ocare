@@ -34,6 +34,8 @@ export const presentPayment = (p: any) =>
  * Mobile money collections from the customer app (order payments and wallet top-ups),
  * and the Marz callback that settles them (and mobile money refunds).
  */
+export type MarzCallbackHandler = (reference: string, outcome: 'pending' | 'successful' | 'failed', reason: string | undefined, payload: any) => Promise<boolean>;
+
 @Injectable()
 export class AppPaymentsService {
   private readonly logger = new Logger(AppPaymentsService.name);
@@ -130,6 +132,13 @@ export class AppPaymentsService {
 
   // ───────────── Marz callback ─────────────
 
+  private readonly extraHandlers: MarzCallbackHandler[] = [];
+
+  /** Lets another module handle callbacks for its own references. Return true when handled. */
+  registerCallbackHandler(handler: MarzCallbackHandler) {
+    this.extraHandlers.push(handler);
+  }
+
   async handleCallback(payload: any) {
     const tx = payload?.transaction || payload?.data?.transaction || {};
     const reference: string | undefined = tx.reference || payload?.reference;
@@ -152,6 +161,16 @@ export class AppPaymentsService {
 
     const handled = await this.refunds.handleMobileMoneyCallback(reference, outcome, reason);
     if (handled) return { status: 'ok' };
+
+    // Other features that collect through Marz (e.g. MegaPOS mobile money at the till)
+    for (const handler of this.extraHandlers) {
+      try {
+        if (await handler(reference, outcome, reason, payload)) return { status: 'ok' };
+      } catch (err) {
+        this.logger.error(`Marz callback handler failed for ${reference}: ${(err as Error).message}`);
+        throw err;
+      }
+    }
 
     this.logger.warn(`Marz callback for unknown reference ${reference}`);
     return { status: 'unknown_reference' };

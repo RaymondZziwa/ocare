@@ -16,6 +16,53 @@ export enum PaymentMethod {
   AIRTEL = 'airtel',
   VISA = 'visa',
   PESAPAL = 'pesapal',
+  MOMO = 'momo',
+  CARD = 'card',
+  SPLIT = 'split',
+}
+
+export enum TenderMethod {
+  CASH = 'cash',
+  MOMO = 'momo',
+  CARD = 'card',
+}
+
+/** One way the customer paid. A sale can have several (split payment). */
+export class TenderDto {
+  @IsEnum(TenderMethod)
+  method!: TenderMethod;
+
+  /** The part of the sale this tender pays, in UGX */
+  @IsNumber()
+  @Min(0)
+  amount!: number;
+
+  /** Cash only: what the customer handed over (change = tendered − amount) */
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  tendered?: number;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  /** Card slip / transaction number */
+  @IsOptional()
+  @IsString()
+  reference?: string;
+}
+
+/** Prescription details for the register (prescription-only / controlled medicines). */
+export class RxRecordDto {
+  @IsOptional() @IsString() patientName?: string;
+  @IsOptional() @IsString() patientPhone?: string;
+  @IsOptional() @IsString() prescriber?: string;
+  @IsOptional() @IsString() facility?: string;
+  /** YYYY-MM-DD */
+  @IsOptional() @IsString() prescriptionDate?: string;
+  /** Why no prescription photo was taken (e.g. "Customer had no prescription — pharmacist advised") */
+  @IsOptional() @IsString() skippedReason?: string;
 }
 
 export enum SaleType {
@@ -45,6 +92,17 @@ export class CreateSaleItemDto {
   @IsNumber()
   @Min(0)
   discount?: number;
+
+  /** Sold as a pack size (strip, tablet, carton…). Quantity is then counted in packs. */
+  @IsOptional()
+  @IsString()
+  packId?: string;
+
+  /** Number of packs (when packId is set). Defaults to quantity. */
+  @IsOptional()
+  @IsNumber()
+  @Min(0.000001)
+  packQuantity?: number;
 }
 
 export class CreateSystemSaleDto {
@@ -95,4 +153,21 @@ export class CreateSystemSaleDto {
   @IsOptional()
   @IsString()
   offlineRef?: string;
+
+  /** How the customer paid. Leave out for a single cash payment of the full total. */
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => TenderDto)
+  payments?: TenderDto[];
+
+  /** The cashier's open shift (found automatically when left out) */
+  @IsOptional()
+  @IsString()
+  shiftId?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => RxRecordDto)
+  rxRecord?: RxRecordDto;
 }

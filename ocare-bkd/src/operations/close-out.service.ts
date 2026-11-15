@@ -1,10 +1,10 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { kampalaDay } from './kampala-time';
+import { cashOf, tendersOf, TENDER_LABEL } from 'src/megapos/tenders';
 
 const num = (v: unknown) => (v == null ? 0 : Number(v));
 const round = (n: number) => Math.round(n * 100) / 100;
-const isCash = (m?: string | null) => /^cash$/i.test((m || '').trim());
 const label = (m?: string | null) => {
   const s = (m || 'Other').trim();
   if (/^cash$/i.test(s)) return 'Cash';
@@ -57,6 +57,7 @@ export class CloseOutService {
           id: true,
           saleNumber: true,
           paymentMethod: true,
+          payments: true,
           subtotal: true,
           discount: true,
           total: true,
@@ -117,8 +118,15 @@ export class CloseOutService {
       posGross += gross;
       posDiscount += disc;
       posTotal += total;
-      if (isCash(s.paymentMethod)) cashSales += total;
-      bump(byMethod, label(s.paymentMethod), label(s.paymentMethod), gross, disc, total);
+      // Split payments: each tender counts under its own method; cash after change
+      cashSales += cashOf(s);
+      const tenders = tendersOf(s);
+      tenders.forEach((t, i) => {
+        const lbl = TENDER_LABEL[t.method] || label(t.method);
+        // gross/discount attributed to the first tender so they're not double-counted
+        const amt = Number(t.amount);
+        bump(byMethod, lbl, lbl, i === 0 ? amt + disc : amt, i === 0 ? disc : 0, amt);
+      });
       const name = s.employee ? `${s.employee.firstName} ${s.employee.lastName}`.trim() : 'Unknown';
       bump(byCashier, s.servedBy, name, gross, disc, total);
       for (const it of s.items || []) {

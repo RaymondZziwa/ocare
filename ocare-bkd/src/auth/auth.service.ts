@@ -323,7 +323,6 @@ export class AuthService {
     }
 
     const isValid = await bcrypt.compare(data.password, user.password);
-    console.log(isValid);
     if (!isValid) {
       throw new UnauthorizedException('Invalid credentials');
     }
@@ -362,7 +361,6 @@ export class AuthService {
   }
 
   async appRegister(data: AppRegisterDto) {
-    console.log('data', data);
     try {
       const existingEmail = await this.prismaService.client.findUnique({
         where: {

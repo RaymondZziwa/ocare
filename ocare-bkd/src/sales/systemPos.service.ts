@@ -5,6 +5,23 @@ import { CreateSystemSaleDto } from 'src/dto/systemSale.dto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { collectPayment } from 'src/utils/payments/collectPayment';
 import { randomUUID } from 'crypto';
+import { methodLabel, Tender } from 'src/megapos/tenders';
+import { packPrices, roundQty } from 'src/megapos/packs';
+
+/** Set only by the POS mobile-money flow, after the customer has approved and Marz confirmed. */
+export interface PaidMomo {
+  paymentId: string;
+  amount: number;
+  serviceCharge: number;
+  phone: string;
+  reference: string;
+}
+
+export interface SaveSaleOptions {
+  /** Check everything (stock, prices, tenders) and return the totals without saving. */
+  dryRun?: boolean;
+  momo?: PaidMomo;
+}
 
 export interface CollectionResponse {
   status: string;
@@ -95,7 +112,7 @@ export class SystemPosService {
   private applyDiscounts(processedItems: any[], discountPercent?: number) {
     let subtotal = 0;
     for (const item of processedItems) {
-      const gross = item.unitPrice * item.quantity;
+      const gross = item.gross ?? item.unitPrice * item.quantity;
       const lineDiscount = Math.min(Math.max(Number(item.discount) || 0, 0), gross);
       item.lineDiscount = lineDiscount;
       item.lineTotal = gross - lineDiscount;
@@ -114,9 +131,73 @@ export class SystemPosService {
     return sale ? { status: 200, message: 'Sale already recorded.', data: sale, duplicate: true } : null;
   }
 
-  async saveSale(dto: CreateSystemSaleDto) {
-    if (dto.paymentMethod !== 'cash' && dto.paymentMethod !== 'pesapal') {
-      throw new BadRequestException('Only cash sales are currently supported.');
+  /**
+   * Works out the tenders for a sale and checks they add up.
+   * Mobile money is only accepted when it has actually been paid (opts.momo).
+   */
+  private resolveTenders(dto: CreateSystemSaleDto, total: number, opts: SaveSaleOptions): { tenders: Tender[]; change: number } {
+    const raw = dto.payments?.length
+      ? dto.payments
+      : [{ method: dto.paymentMethod === 'momo' || dto.paymentMethod === 'mtn' || dto.paymentMethod === 'airtel' ? 'momo' : dto.paymentMethod === 'card' || dto.paymentMethod === 'visa' ? 'card' : 'cash', amount: total } as any];
+    if (raw.length > 4) throw new BadRequestException('Use at most 4 payments on one sale.');
+    // One cash/card payment always covers the whole sale (prices may have changed since the till loaded them)
+    if (raw.length === 1 && raw[0].method !== 'momo') raw[0] = { ...raw[0], amount: total };
+    let change = 0;
+    let paid = 0;
+    const tenders: Tender[] = raw.map((t: any): Tender => {
+      const amount = Math.round(Number(t.amount) || 0);
+      if (amount <= 0) throw new BadRequestException('Each payment must be more than zero.');
+      paid += amount;
+      if (t.method === 'cash') {
+        const tendered = t.tendered != null ? Math.round(Number(t.tendered)) : amount;
+        if (tendered < amount) throw new BadRequestException(`Cash received (${tendered.toLocaleString()}) is less than the cash part (${amount.toLocaleString()}).`);
+        change += tendered - amount;
+        return { method: 'cash', amount, tendered, change: tendered - amount };
+      }
+      if (t.method === 'momo') {
+        if (!opts.momo && !opts.dryRun) throw new BadRequestException('Mobile money must be paid through the till (Send request to phone).');
+        return { method: 'momo', amount, phone: opts.momo?.phone || t.phone, reference: opts.momo?.reference };
+      }
+      if (t.method === 'card') return { method: 'card', amount, reference: t.reference?.toString().slice(0, 64) };
+      throw new BadRequestException('Unknown payment method.');
+    });
+    if (Math.abs(paid - total) > 1) {
+      throw new BadRequestException(`Payments (${paid.toLocaleString()}) don't match the total (${total.toLocaleString()}).`);
+    }
+    const momo = tenders.filter((t) => t.method === 'momo');
+    if (momo.length > 1) throw new BadRequestException('Only one mobile-money payment per sale.');
+    if (opts.momo && (momo.length !== 1 || Math.abs(momo[0].amount - opts.momo.amount) > 1)) {
+      throw new BadRequestException('The mobile-money amount changed after payment.');
+    }
+    return { tenders, change };
+  }
+
+  /** The shift this sale belongs to. Required when the pharmacy turned on "cashiers must open a shift". */
+  private async resolveShift(dto: CreateSystemSaleDto) {
+    if (dto.shiftId) {
+      const shift = await this.prisma.cashShift.findUnique({ where: { id: dto.shiftId } });
+      if (shift && shift.storeId === dto.storeId) {
+        // Offline sales sync later, when the shift may already be closed — still file them under it.
+        if (shift.status === 'OPEN' || dto.offlineRef) return shift.id;
+      }
+    }
+    const open = await this.prisma.cashShift.findFirst({
+      where: { cashierId: dto.soldBy, storeId: dto.storeId, status: 'OPEN' },
+      orderBy: { openedAt: 'desc' },
+      select: { id: true },
+    });
+    if (open) return open.id;
+    if (!dto.offlineRef) {
+      const company = await this.prisma.company.findFirst({ select: { requireShift: true } });
+      if (company?.requireShift) throw new BadRequestException('Open a shift (count your float) before selling.');
+    }
+    return null;
+  }
+
+  async saveSale(dto: CreateSystemSaleDto, opts: SaveSaleOptions = {}) {
+    const allowed = ['cash', 'pesapal', 'momo', 'card', 'split', 'mtn', 'airtel', 'visa'];
+    if (!allowed.includes(String(dto.paymentMethod || 'cash'))) {
+      throw new BadRequestException('Unknown payment method.');
     }
     dto.offlineRef = dto.offlineRef?.trim().slice(0, 64) || undefined;
     const existing = await this.alreadyRecorded(dto.offlineRef);
@@ -162,6 +243,10 @@ export class SystemPosService {
     const itemIds = dto.items.map((x) => x.itemId);
 
     const unitIds = dto.items.map((x) => x.unitId);
+
+    const packIds = dto.items.map((x: any) => x.packId).filter(Boolean);
+    const packs = packIds.length ? await this.prisma.itemPack.findMany({ where: { id: { in: packIds } } }) : [];
+    const packMap = new Map(packs.map((p: any) => [p.id, p]));
 
     const [batches, batchInventories, productInventories] = await Promise.all([
       this.prisma.batch.findMany({
@@ -220,7 +305,15 @@ export class SystemPosService {
 
     const processedItems: any[] = [];
 
-    for (const item of dto.items) {
+    for (const item of dto.items as any[]) {
+      // Sold as a pack (strip / tablet / carton): convert to the base unit stock is counted in
+      const pack: any = item.packId ? packMap.get(item.packId) : null;
+      if (item.packId && (!pack || pack.itemId !== item.itemId)) throw new BadRequestException('That pack size no longer exists. Reload the till.');
+      const packQty = pack ? Number(item.packQuantity ?? item.quantity) : null;
+      if (pack) {
+        if (!(packQty! > 0)) throw new BadRequestException('Quantity must be more than 0.');
+        item.quantity = roundQty(packQty! * pack.factor);
+      }
       const batch = batchMap.get(item.batchId);
 
       if (!batch)
@@ -236,9 +329,9 @@ export class SystemPosService {
       if (!batchInventory)
         throw new BadRequestException(`Batch ${batch.number} is not stocked.`);
 
-      if (batchInventory.quantity < item.quantity)
+      if (batchInventory.quantity < item.quantity - 1e-6)
         throw new BadRequestException(
-          `${batch.number} has only ${batchInventory.quantity} remaining.`,
+          `${batch.number} has only ${roundQty(batchInventory.quantity)} remaining.`,
         );
 
       const productInventory = productInventoryMap.get(
@@ -248,15 +341,23 @@ export class SystemPosService {
       if (!productInventory)
         throw new BadRequestException('Product inventory missing.');
 
-      if (productInventory.qty < item.quantity)
+      if (productInventory.qty < item.quantity - 1e-6)
         throw new BadRequestException('Overall inventory is insufficient.');
 
-      const unitPrice =
+      let unitPrice =
         item.saleType === 'wholesale'
           ? Number(batch.wholesalePrice)
           : Number(batch.sellingPrice);
-
-      const lineTotal = unitPrice * item.quantity;
+      let lineTotal = unitPrice * item.quantity;
+      if (pack) {
+        const prices = packPrices(pack, batch);
+        const packPrice = item.saleType === 'wholesale' ? prices.whole : prices.sell;
+        lineTotal = Math.round(packPrice * packQty!);
+        item.gross = lineTotal;
+        // Stored per base unit so totals and reports stay right
+        unitPrice = Math.round((lineTotal / item.quantity) * 100) / 100;
+        item.pack = { id: pack.id, name: pack.name, qty: packQty, price: packPrice };
+      }
 
       subtotal += lineTotal;
 
@@ -279,6 +380,25 @@ export class SystemPosService {
      * SAVE EVERYTHING
      * ----------------------------------------
      */
+    const { tenders, change } = this.resolveTenders(dto, totals.total, opts);
+    const paymentLabel = methodLabel(tenders);
+
+    // Prescription-only / controlled lines go into the register
+    const rxItems = await this.prisma.item.findMany({
+      where: { id: { in: itemIds }, OR: [{ requiresPrescription: true }, { controlled: true }] },
+      select: { id: true, name: true, controlled: true },
+    });
+
+    const shiftId = await this.resolveShift(dto);
+
+    if (opts.dryRun) {
+      return {
+        status: 200,
+        message: 'ok',
+        data: { subtotal, discount: totals.discount, total: totals.total, tenders, change, prescriptionItems: rxItems },
+      };
+    }
+
     const saleNumber = `SAL-${new Date().getFullYear()}-${randomUUID().slice(0, 8).toUpperCase()}`;
 
     try {
@@ -303,7 +423,15 @@ export class SystemPosService {
 
           servedBy: dto.soldBy,
 
-          paymentMethod: dto.paymentMethod,
+          paymentMethod: paymentLabel,
+
+          payments: tenders as any,
+
+          changeGiven: change,
+
+          serviceCharge: opts.momo?.serviceCharge || 0,
+
+          shiftId,
 
           subtotal,
 
@@ -320,6 +448,10 @@ export class SystemPosService {
           ...(saleDate ? { createdAt: saleDate } : {}),
         },
       });
+
+      if (opts.momo) {
+        await tx.posMomoPayment.update({ where: { id: opts.momo.paymentId }, data: { saleId: sale.id } });
+      }
 
       for (const item of processedItems) {
         await tx.saleItem.create({
@@ -342,6 +474,8 @@ export class SystemPosService {
             discount: item.lineDiscount,
 
             total: item.lineTotal,
+
+            ...(item.pack ? { packId: item.pack.id, packName: item.pack.name, packQty: item.pack.qty } : {}),
 
             ...(saleDate ? { createdAt: saleDate } : {}),
           },
@@ -368,16 +502,55 @@ export class SystemPosService {
             },
           },
         });
+
+        // Selling tablets out of a box leaves fractions; clear rounding dust (0.0000000001)
+        if (item.pack) {
+          await tx.batchInventory.updateMany({ where: { id: item.batchInventory.id, quantity: { lt: 1e-6, gt: -1e-6 } }, data: { quantity: 0 } });
+          await tx.productInventory.updateMany({ where: { id: item.productInventory.id, qty: { lt: 1e-6, gt: -1e-6 } }, data: { qty: 0 } });
+        }
       }
 
       if (dto.draftId) {
         await tx.draftSale.updateMany({ where: { id: dto.draftId }, data: { isCompleted: true } });
       }
 
+      let rxDispensingId: string | null = null;
+      if (rxItems.length) {
+        const rx: any = dto.rxRecord || {};
+        const rxDate = rx.prescriptionDate && /^\d{4}-\d{2}-\d{2}/.test(rx.prescriptionDate) ? new Date(`${rx.prescriptionDate.slice(0, 10)}T12:00:00+03:00`) : null;
+        const rxSet = new Map(rxItems.map((i) => [i.id, i]));
+        const entry = await tx.rxDispensing.create({
+          data: {
+            saleId: sale.id,
+            patientName: rx.patientName?.trim().slice(0, 120) || null,
+            patientPhone: rx.patientPhone?.trim().slice(0, 30) || null,
+            prescriber: rx.prescriber?.trim().slice(0, 120) || null,
+            facility: rx.facility?.trim().slice(0, 160) || null,
+            prescriptionDate: rxDate,
+            skippedReason: rx.skippedReason?.trim().slice(0, 300) || (dto.rxRecord ? null : 'Not recorded at the till'),
+            hasControlled: rxItems.some((i) => i.controlled),
+            dispensedBy: employee.id,
+            dispensedByName: `${employee.firstName ?? ''} ${employee.lastName ?? ''}`.trim(),
+            items: {
+              create: processedItems
+                .filter((p) => rxSet.has(p.itemId))
+                .map((p) => ({
+                  itemId: p.itemId,
+                  itemName: p.pack ? `${rxSet.get(p.itemId)!.name} (${p.pack.name})` : rxSet.get(p.itemId)!.name,
+                  batchNumber: p.batch.number,
+                  quantity: p.pack ? Number(p.pack.qty) : Number(p.quantity),
+                  controlled: !!rxSet.get(p.itemId)!.controlled,
+                })),
+            },
+          },
+        });
+        rxDispensingId = entry.id;
+      }
+
       return {
         status: 200,
         message: 'Sale completed successfully.',
-        data: sale,
+        data: { ...sale, rxDispensingId, change },
       };
     });
     } catch (err: any) {
@@ -391,8 +564,8 @@ export class SystemPosService {
   }
 
   async updateSale(saleId: string, dto: CreateSystemSaleDto) {
-    if (dto.paymentMethod !== 'cash' && dto.paymentMethod !== 'pesapal') {
-      throw new BadRequestException('Only cash sales are currently supported.');
+    if (!['cash', 'pesapal', 'card', 'split', 'momo'].includes(String(dto.paymentMethod || 'cash'))) {
+      throw new BadRequestException('Unknown payment method.');
     }
 
     // Get existing sale with items
@@ -635,7 +808,8 @@ export class SystemPosService {
         data: {
           customerId: dto.customerId,
           servedBy: dto.soldBy,
-          paymentMethod: dto.paymentMethod,
+          // Split / mobile-money sales keep how they were paid
+          paymentMethod: (existingSale as any).payments ? existingSale.paymentMethod : dto.paymentMethod,
           subtotal,
           discount: totals.discount,
           total: totals.total,

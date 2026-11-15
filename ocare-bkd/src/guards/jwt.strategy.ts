@@ -37,7 +37,6 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     const userId = rawUserId;
 
     // Accept string IDs (UUIDs or stringified numbers). Ensure `sub` exists.
-    console.log('xxcndjbsd', payload)
     const userIdStr =
       typeof payload?.sub === 'string'
         ? payload.sub

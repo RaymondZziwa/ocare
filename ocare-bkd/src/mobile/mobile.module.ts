@@ -43,6 +43,6 @@ import { RefillsService } from './refills.service';
     CheckoutService,
     RefillsService,
   ],
-  exports: [PushService, PrescriptionsService, ChatService, OrderMailService, RefundsService],
+  exports: [PushService, PrescriptionsService, ChatService, OrderMailService, RefundsService, MarzClient, AppPaymentsService],
 })
 export class MobileModule {}
