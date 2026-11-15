@@ -160,7 +160,7 @@ export class OwnerReportService implements OnModuleInit, OnModuleDestroy {
   ${storesHtml || card('No sales branches', '<p style="margin:0;color:#6b7280">Add a store marked for sales to see takings here.</p>')}
   ${card('Mobile money at the till', `<table style="width:100%;border-collapse:collapse">${row('Payments today', `${d.momo.count} · ${ugx(d.momo.total)}`)}${row('Wallet balance', ugx(d.momo.walletBalance), true)}</table>`)}
   ${stockHtml}
-  <p style="margin:18px 0 0;text-align:center;font-size:12px;color:#9ca3af">Sent by ${esc(d.b.brandName)} for ${esc(d.b.name)}. Change who receives this in Settings → Branding &amp; settings.</p>
+  <p style="margin:18px 0 0;text-align:center;font-size:12px;color:#9ca3af">Sent by ${esc(d.b.brandName)} for ${esc(d.b.name)}${/^megapos$/i.test(String(d.b.brandName || '').trim()) ? '' : ' · Powered by MegaPOS'}. Change who receives this in Settings → Branding &amp; settings.</p>
 </div></body></html>`;
   }
 
