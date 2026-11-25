@@ -3,6 +3,7 @@ import {
   Controller,
   Headers,
   HttpCode,
+  InternalServerErrorException,
   HttpStatus,
   Logger,
   Post,
@@ -30,7 +31,7 @@ const SIGNATURE_TOLERANCE_SECONDS = 5 * 60;
  * Unsigned, stale or tampered callbacks get 401 and change nothing.
  * Without the secret, callbacks are still accepted (with a warning) so payments keep working.
  */
-@Controller('api/payments')
+@Controller()
 export class PaymentsCallbackController {
   private readonly logger = new Logger(PaymentsCallbackController.name);
   private warnedUnsigned = false;
@@ -40,7 +41,8 @@ export class PaymentsCallbackController {
     private readonly config: ConfigService,
   ) {}
 
-  @Post('marz/callback')
+  // The second path is where older Marz dashboard settings send callbacks
+  @Post(['api/payments/marz/callback', 'api/transactions/marz-callback'])
   @HttpCode(HttpStatus.OK)
   async marzCallback(
     @Req() req: RawBodyRequest<Request>,
@@ -52,8 +54,9 @@ export class PaymentsCallbackController {
     try {
       return await this.payments.handleCallback(body);
     } catch (err) {
+      // Answer 500 so Marz sends the callback again instead of the payment being lost
       this.logger.error(`Marz callback failed: ${(err as Error).message}`);
-      return { status: 'error' };
+      throw new InternalServerErrorException('Callback could not be processed, please retry.');
     }
   }
 
@@ -94,3 +97,4 @@ export class PaymentsCallbackController {
     if (!ok) return reject('signature mismatch');
   }
 }
+

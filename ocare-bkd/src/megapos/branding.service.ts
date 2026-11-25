@@ -91,6 +91,7 @@ export class BrandingService {
         ownerReportLastSent: c.ownerReportLastSent || null,
         requireShift: !!c.requireShift,
         momoServiceCharge: Number(c.momoServiceCharge ?? 800),
+        assistantEnabled: c.assistantEnabled !== false,
       },
     };
   }
@@ -139,6 +140,7 @@ export class BrandingService {
       data.ownerReportTime = input.ownerReportTime;
     }
     if (input.requireShift !== undefined) data.requireShift = !!input.requireShift;
+    if ((input as any).assistantEnabled !== undefined) data.assistantEnabled = !!(input as any).assistantEnabled;
     await this.prisma.company.update({ where: { id: c.id }, data });
     return { ...(await this.settings()), message: 'Settings saved' };
   }

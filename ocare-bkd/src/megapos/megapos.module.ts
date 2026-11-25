@@ -17,6 +17,13 @@ import { SessionController } from './session.controller';
 import { ItemsQuickKeysController } from './quick-keys.controller';
 import { PurchaseOrdersService } from './purchase-orders.service';
 import { PurchaseOrdersController } from './purchase-orders.controller';
+import { FinanceModule } from 'src/finance/finance.module';
+import { ProfitService } from './profit.service';
+import { ExpiryService } from './expiry.service';
+import { StockCountService } from './stock-count.service';
+import { AssistantService } from './assistant.service';
+import { ExpiryController, ProfitController, StockCountController } from './insights.controller';
+import { AssistantController } from './assistant.controller';
 
 /**
  * MegaPOS features: branding/customisation, Excel import, cash shifts, the owner's
@@ -24,7 +31,7 @@ import { PurchaseOrdersController } from './purchase-orders.controller';
  * mobile money at the till with its wallet.
  */
 @Module({
-  imports: [OperationsModule, SalesModule],
+  imports: [OperationsModule, SalesModule, FinanceModule],
   controllers: [
     BrandingController,
     ImportController,
@@ -35,8 +42,24 @@ import { PurchaseOrdersController } from './purchase-orders.controller';
     SessionController,
     ItemsQuickKeysController,
     PurchaseOrdersController,
+    ProfitController,
+    ExpiryController,
+    StockCountController,
+    AssistantController,
   ],
-  providers: [BrandingService, ImportService, ShiftsService, OwnerReportService, SafetyService, PosMomoService, PurchaseOrdersService],
+  providers: [
+    BrandingService,
+    ImportService,
+    ShiftsService,
+    OwnerReportService,
+    SafetyService,
+    PosMomoService,
+    PurchaseOrdersService,
+    ProfitService,
+    ExpiryService,
+    StockCountService,
+    AssistantService,
+  ],
   exports: [BrandingService],
 })
 export class MegaposModule {}

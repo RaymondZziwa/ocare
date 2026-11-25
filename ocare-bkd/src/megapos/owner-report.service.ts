@@ -6,6 +6,7 @@ import { CloseOutService } from 'src/operations/close-out.service';
 import { StockAlertsService } from 'src/operations/stock-alerts.service';
 import { kampalaDay, kampalaToday } from 'src/operations/kampala-time';
 import { BrandingService } from './branding.service';
+import { ReconciliationService } from 'src/finance/payouts/reconciliation.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -30,6 +31,7 @@ export class OwnerReportService implements OnModuleInit, OnModuleDestroy {
     private readonly closeOut: CloseOutService,
     private readonly alerts: StockAlertsService,
     private readonly branding: BrandingService,
+    private readonly recon: ReconciliationService,
   ) {
     const key = this.config.get<string>('RESEND_API_KEY');
     if (key) this.resend = new Resend(key);
@@ -90,7 +92,8 @@ export class OwnerReportService implements OnModuleInit, OnModuleDestroy {
       });
     }
     const momo = await this.prisma.posMomoPayment.aggregate({ where: { status: { in: ['SUCCESSFUL', 'PAID_SALE_FAILED'] }, completedAt: { gte: start, lt: end } }, _sum: { amount: true }, _count: true });
-    const wallet = await this.prisma.wallet.findFirst({ where: { isForSales: true }, select: { balance: true } });
+    const wallet = await this.prisma.wallet.findFirst({ where: { purpose: 'POS_MOMO' }, select: { balance: true } });
+    const recon: any = await this.recon.latest().catch(() => null);
     const stock = (await this.alerts.summary({})).data as any;
     const reorder = (await this.alerts.reorder({})) as any;
     const expiring = (await this.alerts.expiring({ expiryDays: 30 })) as any;
@@ -101,7 +104,7 @@ export class OwnerReportService implements OnModuleInit, OnModuleDestroy {
       discount: perStore.reduce((a, s) => a + s.discount, 0),
       refunds: perStore.reduce((a, s) => a + s.refunds, 0),
     };
-    return { day, b, perStore, totals, momo: { count: momo._count, total: Number(momo._sum.amount || 0), walletBalance: Number(wallet?.balance || 0) }, stock, reorder, expiring };
+    return { day, b, perStore, totals, momo: { count: momo._count, total: Number(momo._sum.amount || 0), walletBalance: Number(wallet?.balance || 0) }, recon, stock, reorder, expiring };
   }
 
   html(d: any) {
@@ -159,6 +162,7 @@ export class OwnerReportService implements OnModuleInit, OnModuleDestroy {
   </div>
   ${storesHtml || card('No sales branches', '<p style="margin:0;color:#6b7280">Add a store marked for sales to see takings here.</p>')}
   ${card('Mobile money at the till', `<table style="width:100%;border-collapse:collapse">${row('Payments today', `${d.momo.count} · ${ugx(d.momo.total)}`)}${row('Wallet balance', ugx(d.momo.walletBalance), true)}</table>`)}
+  ${d.recon ? card('Marz check', `<p style="margin:0;font-size:14px;color:${d.recon.issueCount ? '#b91c1c' : '#047857'}">${d.recon.issueCount ? `<strong>${d.recon.issueCount} transaction(s) don't match Marz</strong> (${esc(d.recon.fromDate)}). Open Finance → Marz Reconciliation.` : `All ${d.recon.checked} mobile money transactions for ${esc(d.recon.fromDate)} match Marz.`}${d.recon.fixed ? ` ${d.recon.fixed} late one(s) were finished automatically.` : ''}</p>`) : ''}
   ${stockHtml}
   <p style="margin:18px 0 0;text-align:center;font-size:12px;color:#9ca3af">Sent by ${esc(d.b.brandName)} for ${esc(d.b.name)}${/^megapos$/i.test(String(d.b.brandName || '').trim()) ? '' : ' · Powered by MegaPOS'}. Change who receives this in Settings → Branding &amp; settings.</p>
 </div></body></html>`;

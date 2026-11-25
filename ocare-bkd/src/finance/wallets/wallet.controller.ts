@@ -5,12 +5,19 @@ import {
   Body,
   Patch,
   Param,
+  Query,
   Delete,
+  UseGuards,
 } from '@nestjs/common';
+import { JwtAuthGuard } from 'src/guards/authGuard.guard';
+import { PermissionsGuard } from 'src/access/permissions.guard';
+import { RequirePermission } from 'src/access/require-permission.decorator';
 import { WalletService } from './wallet.service';
 import { CreateWalletDto, UpdateWalletDto } from './dto';
 
 @Controller('api/wallets')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@RequirePermission('access_finance_module')
 export class WalletController {
   constructor(private readonly walletService: WalletService) {}
 
@@ -22,6 +29,12 @@ export class WalletController {
   @Get('all')
   findAll() {
     return this.walletService.findAll();
+  }
+
+  /** Statement of one wallet (ledger lines) */
+  @Get(':id/statement')
+  statement(@Param('id') id: string, @Query('page') page?: string) {
+    return this.walletService.statement(id, Number(page) || 1);
   }
 
   @Patch('modify/:id')

@@ -3,17 +3,22 @@ import {
   IsNotEmpty,
   IsOptional,
   IsNumber,
-  IsEnum,
   IsDateString,
 } from 'class-validator';
-import { ExpenseCategory } from '@prisma/client';
 
 export class CreateBranchExpenseDto {
   @IsNotEmpty()
   branchId: string;
 
-  @IsEnum(ExpenseCategory)
-  category: ExpenseCategory;
+  /** id from Expenses → Categories (preferred) */
+  @IsString()
+  @IsOptional()
+  categoryId?: string;
+
+  /** category name (older screens) */
+  @IsString()
+  @IsOptional()
+  category?: string;
 
   @IsString()
   @IsNotEmpty()
@@ -34,9 +39,13 @@ export class CreateBranchExpenseDto {
 }
 
 export class UpdateBranchExpenseDto {
-  @IsEnum(ExpenseCategory)
+  @IsString()
   @IsOptional()
-  category?: ExpenseCategory;
+  categoryId?: string;
+
+  @IsString()
+  @IsOptional()
+  category?: string;
 
   @IsString()
   @IsOptional()

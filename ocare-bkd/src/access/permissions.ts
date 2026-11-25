@@ -15,6 +15,7 @@ export const SENSITIVE_PERMISSIONS = [
   { value: 'import_data', name: 'Import Stock/Customers from Excel', module: 'Sensitive Actions' },
   { value: 'view_rx_register', name: 'View Prescription & Controlled Register', module: 'Sensitive Actions' },
   { value: 'manage_purchase_orders', name: 'Purchase Orders & Goods Received', module: 'Sensitive Actions' },
+  { value: 'withdraw_funds', name: 'Withdraw Funds & Pay Bills', module: 'Sensitive Actions' },
 ] as const;
 
 export type SensitivePermission = (typeof SENSITIVE_PERMISSIONS)[number]['value'];
@@ -29,6 +30,7 @@ export const INITIAL_GRANTS: Partial<Record<SensitivePermission, string>> = {
   manage_settings: 'create_and_modify_company_profile',
   view_rx_register: 'access_sales_module',
   manage_purchase_orders: 'access_inventory_module',
+  withdraw_funds: 'access_finance_module',
 };
 
 /** Role names that always pass permission checks. */

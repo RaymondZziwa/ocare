@@ -140,39 +140,45 @@ export class AppPaymentsService {
   }
 
   async handleCallback(payload: any) {
-    const tx = payload?.transaction || payload?.data?.transaction || {};
-    const reference: string | undefined = tx.reference || payload?.reference;
-    if (!reference) return { status: 'ignored' };
-    const outcome = mapMarzStatus(tx.status || payload?.status);
+    // Dashboard-configured webhooks sometimes wrap the body in { data: ... }
+    const body = payload?.transaction ? payload : payload?.data?.transaction ? payload.data : payload;
+    const tx = body?.transaction || {};
+    // Our UUID: collections send it back in transaction.reference; send-money callbacks put it in
+    // transaction.provider_reference (transaction.reference is then Marz's own id). Try all.
+    const candidates = [...new Set([tx.reference, tx.provider_reference, body?.reference, tx.uuid].filter((r): r is string => typeof r === 'string' && !!r))];
+    if (!candidates.length) return { status: 'ignored' };
+    const outcome = mapMarzStatus(tx.status || body?.status || (String(body?.event_type || '').endsWith('.completed') ? 'completed' : String(body?.event_type || '').endsWith('.failed') ? 'failed' : ''));
     const reason: string | undefined =
-      payload?.collection?.failure_reason || payload?.disbursement?.failure_reason || tx.failure_reason || payload?.message;
+      body?.collection?.failure_reason || body?.disbursement?.failure_reason || tx.failure_reason || tx.status_description || body?.message;
 
-    const payment = await this.prisma.appPayment.findUnique({ where: { reference } });
-    if (payment) {
-      await this.prisma.appPayment.update({
-        where: { id: payment.id },
-        data: { rawCallback: payload, providerRef: tx.provider_reference || payment.providerRef },
-      });
-      const paidAmount = Number(payload?.collection?.amount?.total ?? payload?.collection?.amount?.raw ?? NaN);
-      if (outcome === 'successful') await this.settleSuccess(payment.id, Number.isFinite(paidAmount) ? paidAmount : null);
-      else if (outcome === 'failed') await this.markFailed(payment.id, reason || 'The payment was not approved.');
-      return { status: 'ok' };
-    }
+    for (const reference of candidates) {
+      const payment = await this.prisma.appPayment.findFirst({ where: { OR: [{ reference }, { providerUuid: reference }] } });
+      if (payment) {
+        await this.prisma.appPayment.update({
+          where: { id: payment.id },
+          data: { rawCallback: body, providerRef: tx.provider_reference || payment.providerRef },
+        });
+        const paidAmount = Number(body?.collection?.amount?.total ?? body?.collection?.amount?.raw ?? NaN);
+        if (outcome === 'successful') await this.settleSuccess(payment.id, Number.isFinite(paidAmount) ? paidAmount : null);
+        else if (outcome === 'failed') await this.markFailed(payment.id, reason || 'The payment was not approved.');
+        return { status: 'ok' };
+      }
 
-    const handled = await this.refunds.handleMobileMoneyCallback(reference, outcome, reason);
-    if (handled) return { status: 'ok' };
+      const handled = await this.refunds.handleMobileMoneyCallback(reference, outcome, reason);
+      if (handled) return { status: 'ok' };
 
-    // Other features that collect through Marz (e.g. MegaPOS mobile money at the till)
-    for (const handler of this.extraHandlers) {
-      try {
-        if (await handler(reference, outcome, reason, payload)) return { status: 'ok' };
-      } catch (err) {
-        this.logger.error(`Marz callback handler failed for ${reference}: ${(err as Error).message}`);
-        throw err;
+      // Other features that use Marz: till mobile money, withdrawals, bank transfers, bill payments
+      for (const handler of this.extraHandlers) {
+        try {
+          if (await handler(reference, outcome, reason, body)) return { status: 'ok' };
+        } catch (err) {
+          this.logger.error(`Marz callback handler failed for ${reference}: ${(err as Error).message}`);
+          throw err;
+        }
       }
     }
 
-    this.logger.warn(`Marz callback for unknown reference ${reference}`);
+    this.logger.warn(`Marz callback for unknown reference ${candidates.join(' / ')} (${body?.event_type || 'no event type'})`);
     return { status: 'unknown_reference' };
   }
 
@@ -193,7 +199,7 @@ export class AppPaymentsService {
 
       const p = await tx.appPayment.findUnique({ where: { id: paymentId } });
       const amount = reportedAmount && reportedAmount > 0 ? Math.min(reportedAmount, Number(p.amount)) : Number(p.amount);
-      await this.bumpCompanyWallet(tx, amount);
+      await this.bumpCompanyWallet(tx, amount, p.id, `${p.purpose === 'WALLET_TOPUP' ? 'Wallet top-up' : 'App order'} · ${p.network || 'mobile money'} ${p.phone}`);
 
       if (p.purpose === 'WALLET_TOPUP') {
         await this.wallet.credit(tx, p.clientId, {
@@ -293,8 +299,24 @@ export class AppPaymentsService {
   }
 
   /** Keeps the company's "app sales" wallet in step with money received (if that wallet exists). */
-  private async bumpCompanyWallet(tx: Tx, amount: number) {
+  private async bumpCompanyWallet(tx: Tx, amount: number, paymentId?: string, description?: string) {
     const w = await tx.wallet.findFirst({ where: { isForAppSales: true } });
-    if (w) await tx.wallet.update({ where: { id: w.id }, data: { balance: { increment: amount } } });
+    if (!w) return;
+    const updated = await tx.wallet.update({ where: { id: w.id }, data: { balance: { increment: amount } } });
+    if (paymentId) {
+      // Statement line for Finance → Wallets / Transactions (idempotent on the payment)
+      await tx.walletLedgerEntry
+        .create({
+          data: {
+            walletId: w.id,
+            type: 'CREDIT',
+            amount,
+            balanceAfter: updated.balance,
+            description: (description || 'App payment (mobile money)').slice(0, 190),
+            reference: `app:${paymentId}`,
+          },
+        })
+        .catch(() => undefined);
+    }
   }
 }

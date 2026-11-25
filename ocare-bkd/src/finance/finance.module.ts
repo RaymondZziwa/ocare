@@ -1,34 +1,21 @@
 import { Module } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
-import { ConfigService } from '@nestjs/config';
 import { ChannelController } from './channels/channel.controller';
 import { ChannelService } from './channels/channel.service';
 import { WalletService } from './wallets/wallet.service';
 import { WalletController } from './wallets/wallet.controller';
-import { HttpModule } from '@nestjs/axios';
-//import { TransactionsController } from './transactions/transactions.controller';
-// import { TransactionService } from './transactions/transactions.service';
-// import { MarzPayService } from 'src/sales/marz/marz.service';
-import { ResendMailService } from 'src/utils/mailing/mailing.service';
-import { ReceiptService } from 'src/web-app/orders/receiptGeneration.service';
-import { VerificationService } from 'src/web-app/auth/verification.service';
+import { FinanceController } from './payouts/finance.controller';
+import { PayoutsService } from './payouts/payouts.service';
+import { FinanceTransactionsService } from './payouts/transactions.service';
+import { SweepService } from './payouts/sweep.service';
+import { ReconciliationService } from './payouts/reconciliation.service';
 
+/**
+ * Finance: wallets, withdraw channels, withdrawals (mobile money / bank), bill payments
+ * and the transactions list. Marz (MarzClient, AppPaymentsService) comes from the global MobileModule.
+ */
 @Module({
-  imports: [HttpModule],
-  controllers: [
-    ChannelController,
-    WalletController /*, TransactionsController*/,
-  ],
-  providers: [
-    WalletService,
-    ChannelService,
-    JwtService,
-    ConfigService,
-    // TransactionService,
-    // MarzPayService,
-    ResendMailService,
-    ReceiptService,
-    VerificationService,
-  ],
+  controllers: [ChannelController, WalletController, FinanceController],
+  providers: [WalletService, ChannelService, PayoutsService, FinanceTransactionsService, SweepService, ReconciliationService],
+  exports: [ReconciliationService, PayoutsService, FinanceTransactionsService],
 })
 export class FinanceModule {}

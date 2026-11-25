@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { ExpenseCategoriesService } from './expense-categories.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateBranchExpenseDto,
@@ -7,16 +8,24 @@ import {
 
 @Injectable()
 export class BranchExpenseService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly categories: ExpenseCategoriesService,
+  ) {}
 
   async create(dto: CreateBranchExpenseDto) {
-    return this.prisma.branchExpense.create({ data: dto });
+    const cat = await this.categories.resolve(dto);
+    const { categoryId: _c, category: _n, ...rest } = dto as any;
+    const expense = await this.prisma.branchExpense.create({
+      data: { ...rest, amount: Number(rest.amount), category: cat.name, categoryId: cat.id },
+    });
+    return { status: 200, data: expense, message: 'Expense saved' };
   }
 
   async findAll(id: string) {
     const expenses = await this.prisma.branchExpense.findMany({
       where: { branchId: id },
-      include: { branch: true, employee: true },
+      include: { branch: true, employee: true, categoryRef: { select: { id: true, name: true } } },
       orderBy: { dateIncurred: 'desc' },
     });
 
@@ -38,10 +47,16 @@ export class BranchExpenseService {
 
   async update(id: string, dto: UpdateBranchExpenseDto) {
     await this.findOne(id); // check existence
-    return this.prisma.branchExpense.update({
-      where: { id },
-      data: dto,
-    });
+    const { categoryId, category, ...rest } = dto as any;
+    const data: any = { ...rest };
+    if (rest.amount !== undefined) data.amount = Number(rest.amount);
+    if (categoryId || category) {
+      const cat = await this.categories.resolve({ categoryId, category });
+      data.category = cat.name;
+      data.categoryId = cat.id;
+    }
+    const expense = await this.prisma.branchExpense.update({ where: { id }, data });
+    return { status: 200, data: expense, message: 'Expense updated' };
   }
 
   async remove(id: string) {

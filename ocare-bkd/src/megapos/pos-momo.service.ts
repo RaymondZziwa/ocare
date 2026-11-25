@@ -8,7 +8,7 @@ import { CreateSystemSaleDto } from 'src/dto/systemSale.dto';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-const REF_PREFIX = 'POS-';
+// Marz only accepts plain UUID v4 references, so till payments are recognised by looking them up.
 const POS_WALLET_PURPOSE = 'POS_MOMO';
 const num = (v: any) => Number(v ?? 0) || 0;
 
@@ -41,8 +41,7 @@ export class PosMomoService implements OnModuleInit {
       .catch(() => undefined);
 
     this.payments.registerCallbackHandler(async (reference, outcome, reason, payload) => {
-      if (!reference.startsWith(REF_PREFIX)) return false;
-      const p = await this.prisma.posMomoPayment.findUnique({ where: { reference } });
+      const p = await this.prisma.posMomoPayment.findFirst({ where: { OR: [{ reference }, { marzUuid: reference }] } });
       if (!p) return false;
       const tx = payload?.transaction || payload?.data?.transaction || {};
       await this.prisma.posMomoPayment.update({
@@ -77,7 +76,7 @@ export class PosMomoService implements OnModuleInit {
     const charge = await this.serviceCharge();
     const charged = amount + charge;
 
-    const reference = `${REF_PREFIX}${randomUUID()}`;
+    const reference = randomUUID();
     const payment = await this.prisma.posMomoPayment.create({
       data: {
         reference,
@@ -95,8 +94,13 @@ export class PosMomoService implements OnModuleInit {
     try {
       const store = await this.prisma.store.findUnique({ where: { id: sale.storeId }, select: { name: true } });
       const started = await this.marz.collect(charged, phone, `${store?.name || 'Pharmacy'} sale`.slice(0, 60), reference);
-      await this.prisma.posMomoPayment.update({ where: { id: payment.id }, data: { marzUuid: started.providerUuid } });
-      if (started.status === 'failed') {
+      await this.prisma.posMomoPayment.update({
+        where: { id: payment.id },
+        data: { marzUuid: started.providerUuid, providerRef: started.providerRef || undefined },
+      });
+      if (started.status === 'successful' && started.providerUuid) {
+        await this.complete(payment.id); // sandbox accounts (MARZ_SANDBOX_IS_PAID=true) succeed at once
+      } else if (started.status === 'failed') {
         await this.fail(payment.id, started.message || 'Mobile money request was refused.');
       }
     } catch (err) {

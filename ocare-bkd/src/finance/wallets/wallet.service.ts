@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { GenericResponse } from 'src/utils/genericResponse';
 
@@ -7,11 +7,14 @@ export class WalletService {
   constructor(private readonly prismaService: PrismaService) {}
 
   async create(data: {
-    channelId: number;
+    channelId?: number;
     name: string;
     purpose?: string;
   }): Promise<GenericResponse> {
-    const branch = await this.prismaService.wallet.create({ data });
+    if (!data.name?.trim()) throw new BadRequestException('Give the wallet a name');
+    const branch = await this.prismaService.wallet.create({
+      data: { name: data.name.trim(), purpose: data.purpose?.trim() || null, canBeDeleted: true },
+    });
     return {
       status: 200,
       data: branch,
@@ -208,7 +211,23 @@ export class WalletService {
     };
   }
 
+  async statement(id: string, page = 1): Promise<GenericResponse> {
+    const take = 50;
+    const [wallet, entries, total] = await Promise.all([
+      this.prismaService.wallet.findUnique({ where: { id } }),
+      this.prismaService.walletLedgerEntry.findMany({ where: { walletId: id }, orderBy: { createdAt: 'desc' }, skip: (page - 1) * take, take }),
+      this.prismaService.walletLedgerEntry.count({ where: { walletId: id } }),
+    ]);
+    if (!wallet) throw new NotFoundException('Wallet not found');
+    return { status: 200, data: { wallet, entries, total, page, pageSize: take }, message: 'ok' };
+  }
+
   async remove(id: string): Promise<GenericResponse> {
+    const existing = await this.prismaService.wallet.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Wallet not found');
+    if (Number(existing.balance) !== 0 || existing.purpose === 'POS_MOMO' || existing.isForSales || existing.isForAppSales || existing.isForWebSales) {
+      throw new BadRequestException('Only empty wallets that are not used for sales or mobile money can be deleted.');
+    }
     const wallet = await this.prismaService.wallet.delete({ where: { id } });
     return {
       status: 200,

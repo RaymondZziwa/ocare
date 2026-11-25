@@ -5,9 +5,8 @@ import { extname } from 'path';
 import { randomUUID } from 'crypto';
 import { mkdirSync } from 'fs';
 import { JwtAuthGuard } from 'src/guards/authGuard.guard';
-import { PermissionsGuard } from 'src/access/permissions.guard';
-import { RequirePermission } from 'src/access/require-permission.decorator';
 import { AuditService } from 'src/access/audit.service';
+import { AdminGuard } from 'src/access/admin.guard';
 import { BrandingService, type BrandingInput } from './branding.service';
 
 const LOGO_DIR = './uploads/branding';
@@ -32,8 +31,7 @@ export class BrandingController {
   }
 
   @Put()
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @RequirePermission('manage_settings')
+  @UseGuards(JwtAuthGuard, AdminGuard) // System Configuration: Administrator only
   async update(@Req() req: any, @Body() dto: BrandingInput) {
     const result = await this.branding.update(dto);
     await this.audit.log(req, { action: 'SETTINGS_CHANGED', entity: 'Company', summary: 'Updated branding / settings', details: dto });
@@ -41,8 +39,7 @@ export class BrandingController {
   }
 
   @Post('logo')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @RequirePermission('manage_settings')
+  @UseGuards(JwtAuthGuard, AdminGuard) // System Configuration: Administrator only
   @UseInterceptors(
     FileInterceptor('logo', {
       storage: diskStorage({
@@ -64,8 +61,7 @@ export class BrandingController {
   }
 
   @Delete('logo')
-  @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @RequirePermission('manage_settings')
+  @UseGuards(JwtAuthGuard, AdminGuard) // System Configuration: Administrator only
   removeLogo() {
     return this.branding.setLogo(null);
   }
