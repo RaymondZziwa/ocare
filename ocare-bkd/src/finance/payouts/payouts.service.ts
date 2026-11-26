@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { MarzClient, MarzError, MarzStatus, mapMarzStatus, normaliseUgPhone } from 'src/mobile/marz.client';
 import { AppPaymentsService } from 'src/mobile/payments.service';
+import { TransferMailService } from './transfer-mail.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const num = (v: any) => Number(v ?? 0) || 0;
@@ -90,6 +91,7 @@ export class PayoutsService implements OnModuleInit {
     private readonly prisma: PrismaService,
     private readonly marz: MarzClient,
     private readonly payments: AppPaymentsService,
+    private readonly transferMail: TransferMailService,
   ) {}
 
   onModuleInit() {
@@ -307,6 +309,7 @@ export class PayoutsService implements OnModuleInit {
   async settleWithdraw(id: string, outcome: MarzStatus, reason?: string) {
     if (outcome === 'pending') return;
     const final = outcome === 'successful' ? 'COMPLETED' : 'FAILED';
+    let justCompleted = false;
     await this.prisma.$transaction(async (tx: any) => {
       const claimed = await tx.withdrawHistory.updateMany({
         where: { id, status: { in: ['PENDING', 'PROCESSING'] } },
@@ -316,11 +319,14 @@ export class PayoutsService implements OnModuleInit {
           failureReason: final === 'FAILED' ? (reason || 'The transfer failed.').slice(0, 1000) : null,
         },
       });
+      if (claimed.count === 1 && final === 'COMPLETED') justCompleted = true;
       if (claimed.count !== 1 || final === 'COMPLETED') return;
       const w = await tx.withdrawHistory.findUnique({ where: { id }, include: { channel: { select: { name: true } } } });
       const back = num(w.amount) + num(w.charge) + num(w.platformFee);
       await this.credit(tx, w.walletId, back, `withdraw-refund:${id}`, `Refund: withdrawal to ${w.channel?.name || 'channel'} failed`);
     });
+    // Tell the report list the money reached the bank (once, in the background)
+    if (justCompleted) void this.transferMail.bankTransferCompleted(id);
   }
 
   private async withdrawView(id: string) {
