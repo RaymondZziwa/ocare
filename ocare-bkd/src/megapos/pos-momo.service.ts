@@ -22,19 +22,36 @@ const num = (v: any) => Number(v ?? 0) || 0;
  *     cart is credited to the pharmacy's "Mobile Money Sales" wallet. The service charge is
  *     recorded on the payment and the sale, never credited.
  */
-/** MegaPOS's fee on each till mobile-money payment (UGX). */
-export const POS_MOMO_FEE = Math.max(0, Math.round(Number(process.env.POS_MOMO_SERVICE_CHARGE ?? 1000)) || 0);
-/** What Marz takes from each successful collection. */
+/**
+ * MegaPOS's share of each till mobile-money payment, as a % of the cart (default 1.5% on every sale).
+ * Override with POS_MOMO_FEE_TIERS as JSON, e.g. [{"max":10000,"rate":0.03},{"max":null,"rate":0.015}].
+ */
+export const POS_MOMO_FEE_TIERS: { max: number; rate: number }[] = (() => {
+  try {
+    const t = JSON.parse(process.env.POS_MOMO_FEE_TIERS || '');
+    if (Array.isArray(t) && t.length)
+      return t.map((x: any) => ({ max: x.max == null ? Infinity : Number(x.max), rate: Math.max(0, Number(x.rate) || 0) })).sort((x, y) => x.max - y.max);
+  } catch {
+    /* standard table */
+  }
+  return [{ max: Infinity, rate: 0.015 }]; // 1.5% on every sale
+})();
+/** Smallest MegaPOS share per payment in UGX (POS_MOMO_MIN_FEE, default 0 = none). */
+export const POS_MOMO_MIN_FEE = Math.max(0, Math.round(Number(process.env.POS_MOMO_MIN_FEE ?? 0)) || 0);
+/** What the payment service takes from each successful collection. */
 export const MARZ_COLLECTION_RATE = Math.min(0.2, Math.max(0, Number(process.env.MARZ_COLLECTION_RATE ?? 0.03)));
 
 /**
- * What the customer is asked to pay for a mobile-money amount: enough that after Marz's 3%
- * the pharmacy still gets the full amount and MegaPOS gets at least its fee. Rounded up to 50.
- * Keep in step with momoChargeFor() in the Portal (pages/sales/pos/checkoutModal.tsx).
+ * What the customer is asked to pay for a mobile-money amount: the cart, plus MegaPOS's share
+ * (a % of the cart, by size), plus the payment service's 3% on the whole payment — so the
+ * pharmacy gets the full cart. Rounded up to the next 10 (the rounding goes to MegaPOS).
  */
-export function posMomoCharge(amount: number, fee = POS_MOMO_FEE, rate = MARZ_COLLECTION_RATE) {
-  const charged = Math.ceil((amount + fee) / (1 - rate) / 50) * 50;
-  return { charged, charge: charged - amount, marz: Math.round(charged * rate), megapos: charged - amount - Math.round(charged * rate) };
+export function posMomoCharge(amount: number, rate = MARZ_COLLECTION_RATE) {
+  const share = (POS_MOMO_FEE_TIERS.find((t) => amount <= t.max) || POS_MOMO_FEE_TIERS[POS_MOMO_FEE_TIERS.length - 1]).rate;
+  const fee = Math.max(POS_MOMO_MIN_FEE, amount * share);
+  const charged = Math.ceil((amount + fee) / (1 - rate) / 10) * 10;
+  const marz = Math.round(charged * rate);
+  return { charged, charge: charged - amount, marz, megapos: charged - amount - marz };
 }
 
 @Injectable()
@@ -49,10 +66,6 @@ export class PosMomoService implements OnModuleInit {
   ) {}
 
   onModuleInit() {
-    // The fee is set by MegaPOS (POS_MOMO_SERVICE_CHARGE, default 1,000), not by each pharmacy
-    void this.prisma.company
-      .updateMany({ where: { momoServiceCharge: { not: POS_MOMO_FEE } }, data: { momoServiceCharge: POS_MOMO_FEE } })
-      .catch(() => undefined);
 
     // This wallet only holds Marz mobile-money takings. It must never be the general
     // "sales wallet" (Finance → Wallets), which other features treat differently.
@@ -77,9 +90,12 @@ export class PosMomoService implements OnModuleInit {
     });
   }
 
-  private async serviceFee() {
-    const c = await this.prisma.company.findFirst({ select: { momoServiceCharge: true } });
-    return Math.max(0, Number(c?.momoServiceCharge ?? POS_MOMO_FEE));
+  /** What the customer will be asked to pay for this amount (shown at the till before sending). */
+  quote(amount: number) {
+    const a = Math.round(Number(amount) || 0);
+    if (a <= 0) return { status: 200, message: 'ok', data: { amount: 0, charged: 0, serviceCharge: 0 } };
+    const { charged, charge } = posMomoCharge(a);
+    return { status: 200, message: 'ok', data: { amount: a, charged, serviceCharge: charge } };
   }
 
   /** Step 1: send the payment request to the customer's phone. */
@@ -96,9 +112,8 @@ export class PosMomoService implements OnModuleInit {
     if (!momoTender) throw new BadRequestException('Add a mobile-money payment to this sale first.');
     const amount = Math.round(num(momoTender.amount));
     if (amount < 500) throw new BadRequestException('Mobile money payments must be at least UGX 500.');
-    // The customer pays the cart + MegaPOS's fee + Marz's 3% on the whole payment,
-    // so the pharmacy gets the full cart amount and MegaPOS keeps its fee.
-    const { charge, charged } = posMomoCharge(amount, await this.serviceFee());
+    // Customer pays the cart + service charge; the pharmacy gets the full cart amount
+    const { charge, charged } = posMomoCharge(amount);
 
     const reference = randomUUID();
     const payment = await this.prisma.posMomoPayment.create({

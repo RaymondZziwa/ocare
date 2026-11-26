@@ -27,6 +27,12 @@ export class PosMomoController {
     return res;
   }
 
+  /** ?amount= → what the customer will approve on their phone */
+  @Get('quote')
+  quote(@Query('amount') amount: string) {
+    return this.momo.quote(Number(amount));
+  }
+
   @Get(':id/status')
   status(@Param('id') id: string) {
     return this.momo.status(id);
