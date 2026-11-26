@@ -22,6 +22,21 @@ const num = (v: any) => Number(v ?? 0) || 0;
  *     cart is credited to the pharmacy's "Mobile Money Sales" wallet. The service charge is
  *     recorded on the payment and the sale, never credited.
  */
+/** MegaPOS's fee on each till mobile-money payment (UGX). */
+export const POS_MOMO_FEE = Math.max(0, Math.round(Number(process.env.POS_MOMO_SERVICE_CHARGE ?? 1000)) || 0);
+/** What Marz takes from each successful collection. */
+export const MARZ_COLLECTION_RATE = Math.min(0.2, Math.max(0, Number(process.env.MARZ_COLLECTION_RATE ?? 0.03)));
+
+/**
+ * What the customer is asked to pay for a mobile-money amount: enough that after Marz's 3%
+ * the pharmacy still gets the full amount and MegaPOS gets at least its fee. Rounded up to 50.
+ * Keep in step with momoChargeFor() in the Portal (pages/sales/pos/checkoutModal.tsx).
+ */
+export function posMomoCharge(amount: number, fee = POS_MOMO_FEE, rate = MARZ_COLLECTION_RATE) {
+  const charged = Math.ceil((amount + fee) / (1 - rate) / 50) * 50;
+  return { charged, charge: charged - amount, marz: Math.round(charged * rate), megapos: charged - amount - Math.round(charged * rate) };
+}
+
 @Injectable()
 export class PosMomoService implements OnModuleInit {
   private readonly logger = new Logger(PosMomoService.name);
@@ -34,10 +49,18 @@ export class PosMomoService implements OnModuleInit {
   ) {}
 
   onModuleInit() {
+    // The fee is set by MegaPOS (POS_MOMO_SERVICE_CHARGE, default 1,000), not by each pharmacy
+    void this.prisma.company
+      .updateMany({ where: { momoServiceCharge: { not: POS_MOMO_FEE } }, data: { momoServiceCharge: POS_MOMO_FEE } })
+      .catch(() => undefined);
+
     // This wallet only holds Marz mobile-money takings. It must never be the general
     // "sales wallet" (Finance → Wallets), which other features treat differently.
     void this.prisma.wallet
       .updateMany({ where: { purpose: POS_WALLET_PURPOSE, isForSales: true }, data: { isForSales: false } })
+      .catch(() => undefined);
+    void this.prisma.wallet
+      .updateMany({ where: { purpose: POS_WALLET_PURPOSE, name: 'Mobile Money Sales (Marz)' }, data: { name: 'Mobile Money Sales' } })
       .catch(() => undefined);
 
     this.payments.registerCallbackHandler(async (reference, outcome, reason, payload) => {
@@ -54,9 +77,9 @@ export class PosMomoService implements OnModuleInit {
     });
   }
 
-  private async serviceCharge() {
+  private async serviceFee() {
     const c = await this.prisma.company.findFirst({ select: { momoServiceCharge: true } });
-    return Math.max(0, Number(c?.momoServiceCharge ?? 800));
+    return Math.max(0, Number(c?.momoServiceCharge ?? POS_MOMO_FEE));
   }
 
   /** Step 1: send the payment request to the customer's phone. */
@@ -73,8 +96,9 @@ export class PosMomoService implements OnModuleInit {
     if (!momoTender) throw new BadRequestException('Add a mobile-money payment to this sale first.');
     const amount = Math.round(num(momoTender.amount));
     if (amount < 500) throw new BadRequestException('Mobile money payments must be at least UGX 500.');
-    const charge = await this.serviceCharge();
-    const charged = amount + charge;
+    // The customer pays the cart + MegaPOS's fee + Marz's 3% on the whole payment,
+    // so the pharmacy gets the full cart amount and MegaPOS keeps its fee.
+    const { charge, charged } = posMomoCharge(amount, await this.serviceFee());
 
     const reference = randomUUID();
     const payment = await this.prisma.posMomoPayment.create({
@@ -171,7 +195,7 @@ export class PosMomoService implements OnModuleInit {
     // Only money Marz actually collected reaches the wallet
     if (!p.marzUuid && !p.providerRef && !p.rawCallback) {
       this.logger.error(`POS momo ${p.id} marked paid without a Marz transaction — not credited`);
-      await this.prisma.posMomoPayment.update({ where: { id }, data: { status: 'FAILED', failureReason: 'No Marz transaction found' } });
+      await this.prisma.posMomoPayment.update({ where: { id }, data: { status: 'FAILED', failureReason: 'No matching mobile money transaction found' } });
       return;
     }
 
@@ -200,7 +224,7 @@ export class PosMomoService implements OnModuleInit {
     const found = await tx.wallet.findFirst({ where: { purpose: POS_WALLET_PURPOSE } });
     if (found) return found;
     return tx.wallet.create({
-      data: { name: 'Mobile Money Sales (Marz)', purpose: POS_WALLET_PURPOSE, isForSales: false, canBeDeleted: false },
+      data: { name: 'Mobile Money Sales', purpose: POS_WALLET_PURPOSE, isForSales: false, canBeDeleted: false },
     });
   }
 

@@ -134,9 +134,9 @@ export class MarzClient {
     }
     if (typeof json?.message === 'string' && json.message) return json.message;
     if (typeof json?.error === 'string' && json.error) return json.error;
-    if (status === 401) return 'Marz rejected the API key (check MARZ_AUTH_HEADER).';
-    if (status === 403) return 'This Marz service is not switched on for the account (subscribe to it in the Marz dashboard).';
-    return `Marz answered ${status}.`;
+    if (status === 401) return 'The payment service is not set up correctly. Contact support.';
+    if (status === 403) return 'This payment service is not available yet. Contact support.';
+    return `The payment service could not complete this (${status}).`;
   }
 
   /** One JSON request to Marz. Throws MarzError with Marz's own message on failure. */
@@ -155,21 +155,23 @@ export class MarzClient {
       });
     } catch (err) {
       this.logger.error(`Marz ${method} ${path} failed: ${(err as Error).message}`);
-      throw new MarzError("We couldn't reach Marz. Check the internet connection and try again.", 'NETWORK');
+      throw new MarzError("We couldn't reach the payment service. Check the internet connection and try again.", 'NETWORK');
     }
     const json = (await res.json().catch(() => ({}))) as any;
     const ok = res.ok && !['error', 'failed'].includes(String(json?.status || '').toLowerCase()) && json?.success !== false;
     if (!ok) {
       const masked = clean?.phone_number ? { ...clean, phone_number: String(clean.phone_number).replace(/\d(?=\d{3})/g, '*') } : clean;
       this.logger.warn(`Marz ${res.status} ${method} ${path}: ${JSON.stringify(json).slice(0, 1500)} | sent ${JSON.stringify(masked || {})}`);
-      throw new MarzError(this.messageFrom(json, res.status), json?.error_code || json?.code, res.status, json);
+      // Users never see the provider's name
+      const msg = this.messageFrom(json, res.status).replace(/marz\s*pay|marz/gi, 'payment service');
+      throw new MarzError(msg, json?.error_code || json?.code, res.status, json);
     }
     return json;
   }
 
   private ref(reference?: string) {
     const r = reference || randomUUID();
-    if (!isUuidV4(r)) throw new BadRequestException('Internal error: Marz references must be UUIDs.');
+    if (!isUuidV4(r)) throw new BadRequestException('Internal error: payment references must be UUIDs.');
     return r;
   }
 

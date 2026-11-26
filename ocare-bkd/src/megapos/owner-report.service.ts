@@ -162,7 +162,7 @@ export class OwnerReportService implements OnModuleInit, OnModuleDestroy {
   </div>
   ${storesHtml || card('No sales branches', '<p style="margin:0;color:#6b7280">Add a store marked for sales to see takings here.</p>')}
   ${card('Mobile money at the till', `<table style="width:100%;border-collapse:collapse">${row('Payments today', `${d.momo.count} · ${ugx(d.momo.total)}`)}${row('Wallet balance', ugx(d.momo.walletBalance), true)}</table>`)}
-  ${d.recon ? card('Marz check', `<p style="margin:0;font-size:14px;color:${d.recon.issueCount ? '#b91c1c' : '#047857'}">${d.recon.issueCount ? `<strong>${d.recon.issueCount} transaction(s) don't match Marz</strong> (${esc(d.recon.fromDate)}). Open Finance → Marz Reconciliation.` : `All ${d.recon.checked} mobile money transactions for ${esc(d.recon.fromDate)} match Marz.`}${d.recon.fixed ? ` ${d.recon.fixed} late one(s) were finished automatically.` : ''}</p>`) : ''}
+  ${d.recon ? card('Mobile money check', `<p style="margin:0;font-size:14px;color:${d.recon.issueCount ? '#b91c1c' : '#047857'}">${d.recon.issueCount ? `<strong>${d.recon.issueCount} transaction(s) don't match the payment records</strong> (${esc(d.recon.fromDate)}). Open Finance → Payment Reconciliation.` : `All ${d.recon.checked} mobile money transactions for ${esc(d.recon.fromDate)} match the payment records.`}${d.recon.fixed ? ` ${d.recon.fixed} late one(s) were finished automatically.` : ''}</p>`) : ''}
   ${stockHtml}
   <p style="margin:18px 0 0;text-align:center;font-size:12px;color:#9ca3af">Sent by ${esc(d.b.brandName)} for ${esc(d.b.name)}${/^megapos$/i.test(String(d.b.brandName || '').trim()) ? '' : ' · Powered by MegaPOS'}. Change who receives this in Settings → Branding &amp; settings.</p>
 </div></body></html>`;

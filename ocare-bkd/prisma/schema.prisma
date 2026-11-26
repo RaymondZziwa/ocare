@@ -595,13 +595,15 @@ model WithdrawHistory {
   reference                String          @unique // our UUID sent to Marz
   status                   WithdrawStatus
   type                     ChannelType?
-  charge                   Decimal         @default(0) @db.Decimal(10, 2) // Marz fee, debited with the amount
+  charge                   Decimal         @default(0) @db.Decimal(10, 2) // business's share of Marz's charge, taken from the wallet
   providerUuid             String?         @unique // Marz transaction uuid / bank transfer reference
   providerRef              String? // MTN / Airtel / bank id
   failureReason            String?         @db.Text
   rawResponse              Json?
   initiatedBy              String?
-  platformFee              Decimal         @default(0) @db.Decimal(10, 2) // MegaPOS fee on bank transfers
+  platformFee              Decimal         @default(0) @db.Decimal(10, 2) // extra MegaPOS fee on bank transfers (normally 0)
+  marzCharge               Decimal         @default(0) @db.Decimal(10, 2) // Marz's full bank transfer charge
+  platformShare            Decimal         @default(0) @db.Decimal(10, 2) // part of Marz's charge MegaPOS covers (30% up to UGX 500,000)
   scheduled                Boolean         @default(false) // made by an automatic sweep
   transaction_completed_at DateTime?
   createdAt                DateTime        @default(now())

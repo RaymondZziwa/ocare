@@ -15,7 +15,10 @@ WithdrawHistory (`platformFee`, `scheduled`) and Batch (`preClearancePrice`, `cl
 
 | Variable | Default | What |
 |---|---|---|
-| `PLATFORM_BANK_TRANSFER_FEE` | `2500` | MegaPOS fee added to every bank transfer, on top of Marz's charge |
+| `PLATFORM_CHARGE_SHARE` | `0.3` | Share of Marz's bank charge MegaPOS pays (the business pays the rest) |
+| `PLATFORM_SHARE_UP_TO` | `500000` | MegaPOS only shares the charge on transfers up to this amount |
+| `MARZ_BANK_TRANSFER_TIERS` | standard table | JSON, e.g. `[{"max":250000,"charge":5000},…]` |
+| `PLATFORM_BANK_TRANSFER_FEE` | `0` | Optional extra MegaPOS fee per bank transfer |
 | `ANTHROPIC_API_KEY` | — | needed for the assistant (console.anthropic.com → API keys) |
 | `ASSISTANT_MODEL` | `claude-sonnet-5-5` | `claude-haiku-5-5` is cheaper |
 | `ASSISTANT_DAILY_LIMIT` | `40` | questions per person per day |
@@ -36,10 +39,20 @@ day, plus a minimum and an amount to always leave in the wallet. At each time th
 balance is sent, after fees. It never uses the Marz account balance. "Run now" sends straight away.
 Manual withdrawals still work any time.
 
-**Bank transfer fee.** Every bank transfer, manual or automatic, deducts amount + UGX 2,500 transfer
-fee + Marz's charge from the wallet. The fee has its own wallet statement line and shows in
-Transactions. It goes back to the wallet if the transfer fails. The money stays in the Marz account
-(only amount + Marz charge leave it), so it is yours.
+**Bank transfer charges.** Marz charges by amount:
+
+| Transfer | Marz charge | Business pays (wallet) | MegaPOS pays |
+|---|---|---|---|
+| 2,500 – 250,000 | 5,000 | 3,500 | 1,500 |
+| 250,001 – 500,000 | 6,000 | 4,200 | 1,800 |
+| 500,001 – 1,000,000 | 9,000 | 9,000 | 0 |
+| 1,000,001 – 2,000,000 | 13,500 | 13,500 | 0 |
+| 2,000,001 – 50,000,000 | 16,500 | 16,500 | 0 |
+
+The wallet pays the amount plus the business's share. "All" in the withdraw window works out the most
+that can be sent so the wallet ends at 0. If Marz reports a different charge, the split is redone and
+the wallet is corrected. On failure, everything goes back to the wallet. MegaPOS's share comes out of
+the shared Marz account. It's recorded on each withdrawal (`platformShare`) and shown in Transactions.
 
 **Reports → Profit & Dead Stock.** Revenue, cost, gross profit and margin from till sales, by
 product, category, cashier, store, hour and day. Also lists low-margin products and dead stock

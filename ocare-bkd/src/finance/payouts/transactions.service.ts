@@ -151,8 +151,9 @@ export class FinanceTransactionsService {
           counterparty: null,
           ...this.phoneInfo(r.phone, r.network),
           amount: num(r.amount),
-          fee: num(r.serviceCharge),
-          total: num(r.charged),
+          // the customer's service charge isn't the pharmacy's money — show only the sale amount
+          fee: 0,
+          total: num(r.amount),
           status: this.norm(r.status),
           reference: r.reference,
           providerRef: r.providerRef || r.marzUuid,
@@ -249,8 +250,7 @@ export class FinanceTransactionsService {
             wallet: r.wallet?.name,
             description: r.description,
             initiatedBy: r.initiatedBy,
-            marzCharge: num(r.charge),
-            transferFee: num(r.platformFee),
+            serviceCharge: num(r.charge) + num(r.platformFee),
             automatic: !!r.scheduled,
           },
           createdAt: r.createdAt,
@@ -324,14 +324,13 @@ export class FinanceTransactionsService {
     ]);
     const moneyIn = num(pos._sum.amount) + num(app._sum.amount);
     const moneyOut = num(refunds._sum.amount) + num(withdraws._sum.amount) + num(bills._sum.amount);
-    const marzFees = num(withdraws._sum.charge) + num(bills._sum.charge);
-    const transferFees = num(withdraws._sum.platformFee);
+    const marzFees = num(withdraws._sum.charge) + num(bills._sum.charge) + num(withdraws._sum.platformFee); // service charges paid
+    const transferFees = 0;
     return {
       moneyIn,
       moneyOut,
-      serviceCharges: num(pos._sum.serviceCharge),
+      serviceChargesPaid: marzFees,
       marzFees,
-      transferFees,
       net: moneyIn - moneyOut - marzFees - transferFees,
       counts: { tillPayments: pos._count, appPayments: app._count, refunds: refunds._count, withdrawals: withdraws._count, bills: bills._count },
       pending: pendingPos + pendingOut[0] + pendingOut[1],

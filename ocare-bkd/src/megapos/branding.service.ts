@@ -71,7 +71,8 @@ export class BrandingService {
         tinNumber: c.tinNumber || '',
         receiptFooter: c.receiptFooter || 'Thank you for shopping with us. Get well soon!',
         requireShift: !!c.requireShift,
-        momoServiceCharge: Number(c.momoServiceCharge ?? 800),
+        momoServiceCharge: Number(c.momoServiceCharge ?? 1000),
+        momoMarzRate: Number(process.env.MARZ_COLLECTION_RATE ?? 0.03),
         updatedAt: c.updatedAt,
       },
     };
@@ -90,7 +91,8 @@ export class BrandingService {
         ownerReportTime: c.ownerReportTime || '21:00',
         ownerReportLastSent: c.ownerReportLastSent || null,
         requireShift: !!c.requireShift,
-        momoServiceCharge: Number(c.momoServiceCharge ?? 800),
+        momoServiceCharge: Number(c.momoServiceCharge ?? 1000),
+        momoMarzRate: Number(process.env.MARZ_COLLECTION_RATE ?? 0.03),
         assistantEnabled: c.assistantEnabled !== false,
       },
     };

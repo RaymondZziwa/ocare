@@ -12,10 +12,64 @@ const BANK_MIN = 2_500;
 const BILL_MIN = 1_000;
 export const BILL_UTILITIES = ['LIGHT', 'NWSC', 'DSTV', 'GOTV'] as const;
 export type BillUtility = (typeof BILL_UTILITIES)[number];
-/** MegaPOS fee added to every bank transfer, on top of Marz's own charge (PLATFORM_BANK_TRANSFER_FEE, default 2,500). */
+/** Extra MegaPOS fee on every bank transfer (PLATFORM_BANK_TRANSFER_FEE, default 0 — the charge is shared instead). */
 export const platformBankFee = () => {
-  const v = Number(process.env.PLATFORM_BANK_TRANSFER_FEE ?? 2500);
-  return Number.isFinite(v) && v >= 0 ? Math.round(v) : 2500;
+  const v = Number(process.env.PLATFORM_BANK_TRANSFER_FEE ?? 0);
+  return Number.isFinite(v) && v >= 0 ? Math.round(v) : 0;
+};
+
+/** Marz's bank transfer charges by amount (UGX). Override with MARZ_BANK_TRANSFER_TIERS as JSON [{"max":250000,"charge":5000},…]. */
+export const BANK_TIERS: { max: number; charge: number }[] = (() => {
+  try {
+    const t = JSON.parse(process.env.MARZ_BANK_TRANSFER_TIERS || '');
+    if (Array.isArray(t) && t.length) return t.map((x: any) => ({ max: Number(x.max), charge: Number(x.charge) })).sort((x, y) => x.max - y.max);
+  } catch {
+    /* use the standard table */
+  }
+  return [
+    { max: 250_000, charge: 5_000 },
+    { max: 500_000, charge: 6_000 },
+    { max: 1_000_000, charge: 9_000 },
+    { max: 2_000_000, charge: 13_500 },
+    { max: 50_000_000, charge: 16_500 },
+  ];
+})();
+/** MegaPOS pays this share of the Marz charge (default 30%)… */
+export const PLATFORM_CHARGE_SHARE = Math.min(1, Math.max(0, Number(process.env.PLATFORM_CHARGE_SHARE ?? 0.3)));
+/** …but only on transfers up to this amount (default UGX 500,000); above it the business pays the whole charge. */
+export const PLATFORM_SHARE_UP_TO = Number(process.env.PLATFORM_SHARE_UP_TO ?? 500_000);
+
+/** Marz's charge for a bank transfer of this amount. */
+export const marzBankCharge = (amount: number) => (BANK_TIERS.find((t) => amount <= t.max) || BANK_TIERS[BANK_TIERS.length - 1]).charge;
+
+/** Service charge the business pays, by transfer amount (what the Portal shows). */
+export const chargeTable = () => {
+  let lo = 2_500;
+  return BANK_TIERS.map((t) => {
+    const row = { max: t.max, charge: Math.max(splitBankCharge(lo).business, splitBankCharge(t.max).business) };
+    lo = t.max + 1;
+    return row;
+  });
+};
+
+/** How a Marz charge is split between the business (from its wallet) and MegaPOS. */
+export const splitBankCharge = (amount: number, charge = marzBankCharge(amount)) => {
+  const platform = amount <= PLATFORM_SHARE_UP_TO ? Math.round(charge * PLATFORM_CHARGE_SHARE) : 0;
+  return { charge, business: charge - platform, platform };
+};
+
+/** The most that can be sent from a balance once the business's share of the charge (and any fee) comes off. */
+export const maxBankAmount = (balance: number, fee = platformBankFee()) => {
+  let best = 0;
+  let lo = 2_500;
+  for (const t of BANK_TIERS) {
+    // the business's share is the same across a tier; take the larger of its two ends to be safe
+    const share = Math.max(splitBankCharge(lo).business, splitBankCharge(t.max).business);
+    const cand = Math.min(t.max, Math.floor(balance - fee - share));
+    if (cand >= lo) best = Math.max(best, cand);
+    lo = t.max + 1;
+  }
+  return best;
 };
 export const UTILITY_LABEL: Record<string, string> = { LIGHT: 'UEDCL Yaka (electricity)', NWSC: 'NWSC (water)', DSTV: 'DSTV', GOTV: 'GOtv' };
 
@@ -99,25 +153,14 @@ export class PayoutsService implements OnModuleInit {
     } catch {
       return; // Marz will refuse the payout itself if the money isn't there
     }
-    if (bal.frozen) throw new BadRequestException('The Marz account is frozen. Contact Marz support.');
+    if (bal.frozen) throw new BadRequestException('Payouts are paused right now. Contact support.');
     if (bal.available != null && bal.available < amount) {
       // The Marz account is shared with other apps, so never show its balance here
-      throw new BadRequestException("Marz doesn't have enough available to send this right now. Try a smaller amount or contact Marz.");
+      throw new BadRequestException("This can't be sent right now. Try again later or contact support.");
     }
   }
 
   // ───────────── withdrawals ─────────────
-
-  /** Marz's bank transfer charge, estimated from the last completed transfers (Marz doesn't quote it in advance). */
-  async estimateBankCharge() {
-    const last = await this.prisma.withdrawHistory.findMany({
-      where: { type: 'BANK_TRANSFER', status: 'COMPLETED', charge: { gt: 0 } },
-      orderBy: { createdAt: 'desc' },
-      take: 5,
-      select: { charge: true },
-    });
-    return last.length ? Math.max(...last.map((l: any) => num(l.charge))) : 0;
-  }
 
   /** What a withdrawal from this wallet to this channel would cost, and the most that can be sent. */
   async quote(walletId: string, channelId: string) {
@@ -127,13 +170,23 @@ export class PayoutsService implements OnModuleInit {
     ]);
     if (!wallet || !channel) throw new NotFoundException('Choose the wallet and channel.');
     const isBank = channel.type === 'BANK_TRANSFER';
+    const balance = num(wallet.balance);
     const platformFee = isBank ? platformBankFee() : 0;
-    const estimatedMarzCharge = isBank ? await this.estimateBankCharge() : 0;
-    const maxAmount = Math.max(0, Math.floor(num(wallet.balance) - platformFee - estimatedMarzCharge));
+    const maxAmount = isBank ? maxBankAmount(balance, platformFee) : Math.min(Math.floor(balance), MOMO_MAX);
+    const atMax = isBank && maxAmount > 0 ? splitBankCharge(maxAmount) : { charge: 0, business: 0, platform: 0 };
     return {
       status: 200,
       message: 'ok',
-      data: { balance: num(wallet.balance), platformFee, estimatedMarzCharge, maxAmount: isBank ? maxAmount : Math.min(maxAmount, MOMO_MAX), type: channel.type },
+      data: {
+        balance,
+        type: channel.type,
+        platformFee,
+        maxAmount,
+        // the service charge the business pays when sending maxAmount
+        estimatedMarzCharge: atMax.business,
+        // service charge by amount, for the withdraw window (the business's part only)
+        tiers: isBank ? chargeTable() : [],
+      },
     };
   }
 
@@ -152,20 +205,20 @@ export class PayoutsService implements OnModuleInit {
       throw new BadRequestException(`Mobile money withdrawals must be between UGX ${MOMO_MIN.toLocaleString()} and ${MOMO_MAX.toLocaleString()}.`);
     if (!isMomo && amount < BANK_MIN) throw new BadRequestException(`Bank transfers must be at least UGX ${BANK_MIN.toLocaleString()}.`);
     const platformFee = isMomo ? 0 : platformBankFee();
-    const estCharge = isMomo ? 0 : await this.estimateBankCharge();
-    if (num(wallet.balance) < amount + platformFee + estCharge)
+    const split = isMomo ? { charge: 0, business: 0, platform: 0 } : splitBankCharge(amount);
+    if (num(wallet.balance) < amount + platformFee + split.business)
       throw new BadRequestException(
         isMomo
           ? `Not enough money in "${wallet.name}" (balance UGX ${num(wallet.balance).toLocaleString()}).`
-          : `Not enough money in "${wallet.name}": UGX ${amount.toLocaleString()} + transfer fee UGX ${platformFee.toLocaleString()}${estCharge ? ` + Marz charge about UGX ${estCharge.toLocaleString()}` : ''} is more than the balance (UGX ${num(wallet.balance).toLocaleString()}).`,
+          : `Not enough money in "${wallet.name}": UGX ${amount.toLocaleString()} + bank charge UGX ${split.business.toLocaleString()}${platformFee ? ` + fee UGX ${platformFee.toLocaleString()}` : ''} is more than the balance (UGX ${num(wallet.balance).toLocaleString()}).`,
       );
     if (!isMomo) {
       const busy = await this.prisma.withdrawHistory.findFirst({
         where: { type: 'BANK_TRANSFER', status: { in: ['PENDING', 'PROCESSING'] }, createdAt: { gt: new Date(Date.now() - 2 * 86400_000) } },
       });
-      if (busy) throw new BadRequestException('A bank transfer is still being processed. Marz allows one at a time — wait for it to finish.');
+      if (busy) throw new BadRequestException('A bank transfer is still being processed. Only one can run at a time — wait for it to finish.');
     }
-    await this.ensureMarzBalance(amount);
+    await this.ensureMarzBalance(amount + split.charge);
 
     const description = (dto.description?.trim() || `Withdrawal to ${channel.name}`).slice(0, 255);
     const reference = randomUUID();
@@ -182,9 +235,20 @@ export class PayoutsService implements OnModuleInit {
           initiatedBy: staffId || null,
           platformFee,
           scheduled: !!dto.scheduled,
+          charge: split.business,
+          marzCharge: split.charge,
+          platformShare: split.platform,
         },
       });
       await this.debit(tx, wallet.id, amount, `withdraw:${w.id}`, `${dto.scheduled ? 'Automatic withdrawal' : 'Withdrawal'} to ${channel.name}${channel.accountName ? ` (${channel.accountName})` : ''}`);
+      if (split.business > 0)
+        await this.debit(
+          tx,
+          wallet.id,
+          split.business,
+          `withdraw-fee:${w.id}`,
+          `Service charge · bank transfer to ${channel.name}`,
+        );
       if (platformFee > 0) await this.debit(tx, wallet.id, platformFee, `withdraw-platform-fee:${w.id}`, `Bank transfer fee · ${channel.name}`);
       return w;
     });
@@ -205,8 +269,8 @@ export class PayoutsService implements OnModuleInit {
     } catch (err) {
       if ((err as MarzError).code === 'NETWORK') {
         // We don't know if Marz got it. Leave it processing; "Refresh" checks with Marz and refunds if it never arrived.
-        await this.prisma.withdrawHistory.update({ where: { id: record.id }, data: { status: 'PROCESSING', failureReason: 'No answer from Marz yet.' } });
-        throw new BadRequestException('Marz did not answer. The withdrawal is marked as processing; use Refresh in Transactions in a few minutes.');
+        await this.prisma.withdrawHistory.update({ where: { id: record.id }, data: { status: 'PROCESSING', failureReason: 'No answer from the payment service yet.' } });
+        throw new BadRequestException('The payment service did not answer. The withdrawal is marked as processing; use Refresh in Transactions in a few minutes.');
       }
       await this.settleWithdraw(record.id, 'failed', (err as Error).message);
       throw err;
@@ -219,19 +283,24 @@ export class PayoutsService implements OnModuleInit {
       });
       if (momo.status !== 'pending') await this.settleWithdraw(record.id, momo.status, momo.message);
     } else if (bank) {
-      const charge = bank.charge || Math.max(0, bank.total - amount);
+      // Marz's own figure when it gives one; if it differs from the table, re-split and correct the wallet
+      const actual = bank.charge || Math.max(0, bank.total - amount) || split.charge;
+      const re = splitBankCharge(amount, actual);
       await this.prisma.withdrawHistory.update({
         where: { id: record.id },
-        data: { providerUuid: bank.reference || null, providerRef: bank.providerRef, rawResponse: bank.raw, charge, status: 'PROCESSING' },
+        data: { providerUuid: bank.reference || null, providerRef: bank.providerRef, rawResponse: bank.raw, charge: re.business, marzCharge: re.charge, platformShare: re.platform, status: 'PROCESSING' },
       });
-      if (charge > 0) {
+      const diff = re.business - split.business;
+      if (diff !== 0) {
         await this.prisma.$transaction((tx: any) =>
-          this.debit(tx, wallet.id, charge, `withdraw-fee:${record.id}`, `Bank transfer charge (Marz) · ${channel.name}`, true),
+          diff > 0
+            ? this.debit(tx, wallet.id, diff, `withdraw-fee-adjust:${record.id}`, `Service charge adjustment · bank transfer`, true)
+            : this.credit(tx, wallet.id, -diff, `withdraw-fee-adjust:${record.id}`, `Service charge adjustment · bank transfer`),
         );
       }
       if (bank.status !== 'pending') await this.settleWithdraw(record.id, bank.status);
     }
-    return { status: 200, data: await this.withdrawView(record.id), message: 'Withdrawal sent to Marz. It will show as completed once confirmed.' };
+    return { status: 200, data: await this.withdrawView(record.id), message: 'Withdrawal sent. It will show as completed once confirmed.' };
   }
 
   /** Final status of a withdrawal, exactly once. Failed → the wallet gets its money (and any fee) back. */
@@ -244,7 +313,7 @@ export class PayoutsService implements OnModuleInit {
         data: {
           status: final,
           transaction_completed_at: new Date(),
-          failureReason: final === 'FAILED' ? (reason || 'Marz reported the transfer as failed.').slice(0, 1000) : null,
+          failureReason: final === 'FAILED' ? (reason || 'The transfer failed.').slice(0, 1000) : null,
         },
       });
       if (claimed.count !== 1 || final === 'COMPLETED') return;
@@ -373,7 +442,7 @@ export class PayoutsService implements OnModuleInit {
       });
     } catch (err) {
       if ((err as MarzError).code === 'NETWORK') {
-        throw new BadRequestException('Marz did not answer. The payment is marked as pending; use Refresh in Transactions in a few minutes.');
+        throw new BadRequestException('The payment service did not answer. The payment is marked as pending; use Refresh in Transactions in a few minutes.');
       }
       await this.settleBill(bill.id, 'failed', (err as Error).message);
       throw err;
@@ -393,7 +462,7 @@ export class PayoutsService implements OnModuleInit {
       },
     });
     if (charge > 0) {
-      await this.prisma.$transaction((tx: any) => this.debit(tx, wallet.id, charge, `bill-fee:${bill.id}`, `Bill payment charge (Marz) · ${label}`, true));
+      await this.prisma.$transaction((tx: any) => this.debit(tx, wallet.id, charge, `bill-fee:${bill.id}`, `Service charge · ${label}`, true));
     }
     if (r.status !== 'pending') await this.settleBill(bill.id, r.status);
     const saved = await this.prisma.billPayment.findUnique({ where: { id: bill.id } });
@@ -410,7 +479,7 @@ export class PayoutsService implements OnModuleInit {
     await this.prisma.$transaction(async (tx: any) => {
       const claimed = await tx.billPayment.updateMany({
         where: { id, status: 'PENDING' },
-        data: { status: final, completedAt: new Date(), failureReason: final === 'FAILED' ? (reason || 'Marz reported the payment as failed.').slice(0, 1000) : null },
+        data: { status: final, completedAt: new Date(), failureReason: final === 'FAILED' ? (reason || 'The payment failed.').slice(0, 1000) : null },
       });
       if (claimed.count !== 1 || final === 'SUCCESSFUL') return;
       const b = await tx.billPayment.findUnique({ where: { id } });
@@ -469,7 +538,7 @@ export class PayoutsService implements OnModuleInit {
             updated++;
           }
         } else if (found === null && Date.now() - w.createdAt.getTime() > 15 * 60_000) {
-          await this.settleWithdraw(w.id, 'failed', 'Marz has no record of this request.');
+          await this.settleWithdraw(w.id, 'failed', 'The request never went through.');
           updated++;
         }
         continue;
@@ -488,11 +557,11 @@ export class PayoutsService implements OnModuleInit {
         updated++;
       } else if (!s && !b.providerUuid && Date.now() - b.createdAt.getTime() > 15 * 60_000) {
         if ((await this.findMarzTransaction(b.reference)) === null) {
-          await this.settleBill(b.id, 'failed', 'Marz has no record of this payment.');
+          await this.settleBill(b.id, 'failed', 'The payment never went through.');
           updated++;
         }
       }
     }
-    return { status: 200, data: { checked: withdraws.length + bills.length, updated }, message: updated ? `${updated} transaction(s) updated from Marz.` : 'Everything is up to date.' };
+    return { status: 200, data: { checked: withdraws.length + bills.length, updated }, message: updated ? `${updated} transaction(s) updated.` : 'Everything is up to date.' };
   }
 }

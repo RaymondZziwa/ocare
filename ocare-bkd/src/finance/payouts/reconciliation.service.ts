@@ -161,11 +161,11 @@ export class ReconciliationService implements OnModuleInit, OnModuleDestroy {
   private async settle(c: Check, outcome: MarzStatus) {
     if (outcome === 'pending') return false;
     if (c.kind === 'WITHDRAW_BANK' || c.kind === 'WITHDRAW_MOMO') {
-      await this.payouts.settleWithdraw(c.id, outcome, outcome === 'failed' ? 'Marz reported it as failed (found by reconciliation).' : undefined);
+      await this.payouts.settleWithdraw(c.id, outcome, outcome === 'failed' ? 'Reported as failed by the payment service (found by reconciliation).' : undefined);
       return true;
     }
     if (c.kind === 'BILL') {
-      await this.payouts.settleBill(c.id, outcome, outcome === 'failed' ? 'Marz reported it as failed (found by reconciliation).' : undefined);
+      await this.payouts.settleBill(c.id, outcome, outcome === 'failed' ? 'Reported as failed by the payment service (found by reconciliation).' : undefined);
       return true;
     }
     const res: any = await this.payments.handleCallback({
@@ -197,22 +197,22 @@ export class ReconciliationService implements OnModuleInit, OnModuleDestroy {
             const m = await this.ask(c);
             const base = { kind: c.kind, recordId: c.id, label: c.label, reference: c.reference, ours: c.ours, amount: c.amount, createdAt: c.createdAt };
             if (m === undefined) {
-              issues.push({ ...base, severity: 'low', type: 'NOT_CHECKED', marz: null, advice: "Marz couldn't be asked about this one. It will be checked again next time." });
+              issues.push({ ...base, severity: 'low', type: 'NOT_CHECKED', marz: null, advice: "The payment service couldn't be asked about this one. It will be checked again next time." });
               return;
             }
             if (m === null) {
               if (c.ours === 'successful')
-                issues.push({ ...base, severity: 'high', type: 'MISSING_AT_MARZ', marz: null, advice: 'We recorded this as done but Marz has no record of it. Check with Marz support before doing anything else.' });
+                issues.push({ ...base, severity: 'high', type: 'MISSING_AT_MARZ', marz: null, advice: 'We recorded this as done but the payment service has no record of it. Contact support before doing anything else.' });
               else if (c.ours === 'pending' && Date.now() - c.createdAt.getTime() > 3600_000) {
                 // Never reached Marz: let the normal pending check finish it (refunds wallets where needed)
-                issues.push({ ...base, severity: 'low', type: 'STILL_PENDING', marz: null, advice: 'Marz has no record of it. Use "Check pending with Marz" on Transactions to close it.' });
+                issues.push({ ...base, severity: 'low', type: 'STILL_PENDING', marz: null, advice: 'The payment service has no record of it. Use "Check pending" on Transactions to close it.' });
               } else matched++;
               return;
             }
             if (c.ours === 'pending') {
               if (m.status === 'pending') {
                 if (Date.now() - c.createdAt.getTime() > 3600_000)
-                  issues.push({ ...base, severity: 'low', type: 'STILL_PENDING', marz: m.raw, advice: 'Still processing at Marz after more than an hour.' });
+                  issues.push({ ...base, severity: 'low', type: 'STILL_PENDING', marz: m.raw, advice: 'Still processing after more than an hour.' });
                 else matched++;
                 return;
               }
@@ -227,7 +227,7 @@ export class ReconciliationService implements OnModuleInit, OnModuleDestroy {
                 severity: 'high',
                 type: 'WE_PAID_MARZ_FAILED',
                 marz: m.raw,
-                advice: c.kind === 'POS_MOMO' || c.kind === 'APP_PAYMENT' ? 'We recorded the customer as having paid, but Marz says it failed. Check the sale and ask the customer to pay again.' : 'We recorded this as sent, but Marz says it failed. The money may still be in the wallet at Marz — check before retrying.',
+                advice: c.kind === 'POS_MOMO' || c.kind === 'APP_PAYMENT' ? 'We recorded the customer as having paid, but the payment service says it failed. Check the sale and ask the customer to pay again.' : 'We recorded this as sent, but the payment service says it failed. The money may not have left — check before retrying.',
               });
               return;
             }
@@ -239,13 +239,13 @@ export class ReconciliationService implements OnModuleInit, OnModuleDestroy {
                 marz: m.raw,
                 advice:
                   c.kind === 'POS_MOMO' || c.kind === 'APP_PAYMENT'
-                    ? 'Marz collected this money but we recorded it as failed. The customer was charged — record the sale or refund them.'
-                    : 'Marz sent this money but we recorded it as failed and gave it back to the wallet. Take it out of the wallet again or contact Marz.',
+                    ? 'The payment service collected this money but we recorded it as failed. The customer was charged — record the sale or refund them.'
+                    : 'This money was sent but we recorded it as failed and gave it back to the wallet. Take it out of the wallet again or contact support.',
               });
               return;
             }
             if (m.amount != null && c.amount && Math.abs(m.amount - c.amount) >= 1 && m.status === 'successful') {
-              issues.push({ ...base, severity: 'medium', type: 'AMOUNT_MISMATCH', marz: m.raw, marzAmount: m.amount, advice: `Marz shows UGX ${m.amount.toLocaleString()} but we recorded UGX ${c.amount.toLocaleString()}.` });
+              issues.push({ ...base, severity: 'medium', type: 'AMOUNT_MISMATCH', marz: m.raw, marzAmount: m.amount, advice: `The payment service shows UGX ${m.amount.toLocaleString()} but we recorded UGX ${c.amount.toLocaleString()}.` });
               return;
             }
             matched++;
@@ -273,7 +273,7 @@ export class ReconciliationService implements OnModuleInit, OnModuleDestroy {
       return {
         status: 200,
         data: { ...saved, kindLabels: KIND_LABEL },
-        message: saved.issueCount ? `${saved.issueCount} problem(s) need a look.` : `All ${saved.checked} transactions match Marz${fixed ? ` (${fixed} pending ones finished)` : ''}.`,
+        message: saved.issueCount ? `${saved.issueCount} problem(s) need a look.` : `All ${saved.checked} transactions match the payment records${fixed ? ` (${fixed} pending ones finished)` : ''}.`,
       };
     } finally {
       this.running = false;
