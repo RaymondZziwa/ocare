@@ -23,7 +23,7 @@ const num = (v: any) => Number(v ?? 0) || 0;
  *     recorded on the payment and the sale, never credited.
  */
 /**
- * MegaPOS's share of each till mobile-money payment, as a % of the cart (default 1.5% on every sale).
+ * MegaPOS's share of each till mobile-money payment, as a % of the cart (default 1% on every sale).
  * Override with POS_MOMO_FEE_TIERS as JSON, e.g. [{"max":10000,"rate":0.03},{"max":null,"rate":0.015}].
  */
 export const POS_MOMO_FEE_TIERS: { max: number; rate: number }[] = (() => {
@@ -34,7 +34,7 @@ export const POS_MOMO_FEE_TIERS: { max: number; rate: number }[] = (() => {
   } catch {
     /* standard table */
   }
-  return [{ max: Infinity, rate: 0.015 }]; // 1.5% on every sale
+  return [{ max: Infinity, rate: 0.01 }]; // 1% on every sale (+ the payment service's 3% ≈ 4% in all)
 })();
 /** Smallest MegaPOS share per payment in UGX (POS_MOMO_MIN_FEE, default 0 = none). */
 export const POS_MOMO_MIN_FEE = Math.max(0, Math.round(Number(process.env.POS_MOMO_MIN_FEE ?? 0)) || 0);

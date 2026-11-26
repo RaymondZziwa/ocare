@@ -10,6 +10,7 @@ type JwtRefreshPayload = {
   sub: string;
   email?: string;
   lastName?: string;
+  iat?: number;
 };
 
 @Injectable()
@@ -48,6 +49,10 @@ export class JwtRefreshStrategy extends PassportStrategy(
 
     if (!user) {
       throw new UnauthorizedException('User not found or inactive');
+    }
+    // Password was changed after this token was issued → sign in again
+    if (!this.authService.tokenStillValid(user, payload?.iat)) {
+      throw new UnauthorizedException('Your password was changed. Please sign in again.');
     }
 
     return user;

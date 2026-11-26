@@ -9,6 +9,8 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { HttpModule } from '@nestjs/axios';
 import { JwtRefreshStrategy } from 'src/guards/jwt-refresh.strategy';
 import { JwtStrategy } from 'src/guards/jwt.strategy';
+import { PasswordResetService } from './password-reset.service';
+import { PasswordResetController } from './password-reset.controller';
 
 @Module({
   imports: [
@@ -25,8 +27,8 @@ import { JwtStrategy } from 'src/guards/jwt.strategy';
     HttpModule,
     ConfigModule, // Make sure ConfigModule is imported
   ],
-  controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, JwtRefreshStrategy],
+  controllers: [AuthController, PasswordResetController],
+  providers: [AuthService, JwtStrategy, JwtRefreshStrategy, PasswordResetService],
   exports: [AuthService],
 })
 export class AuthModule {}

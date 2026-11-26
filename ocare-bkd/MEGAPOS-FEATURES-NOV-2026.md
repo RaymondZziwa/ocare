@@ -39,20 +39,23 @@ day, plus a minimum and an amount to always leave in the wallet. At each time th
 balance is sent, after fees. It never uses the Marz account balance. "Run now" sends straight away.
 Manual withdrawals still work any time.
 
-**Bank transfer charges.** Marz charges by amount:
+**Bank transfer charges.** Minimum transfer UGX 50,000 (`BANK_MIN_AMOUNT`). The business pays the
+whole charge from the wallet, shown to it as one "bank charges" line:
 
-| Transfer | Marz charge | Business pays (wallet) | MegaPOS pays |
+| Transfer | Marz | MegaPOS | Bank charges (wallet) |
 |---|---|---|---|
-| 2,500 – 250,000 | 5,000 | 3,500 | 1,500 |
-| 250,001 – 500,000 | 6,000 | 4,200 | 1,800 |
-| 500,001 – 1,000,000 | 9,000 | 9,000 | 0 |
-| 1,000,001 – 2,000,000 | 13,500 | 13,500 | 0 |
-| 2,000,001 – 50,000,000 | 16,500 | 16,500 | 0 |
+| 50,000 – 100,000 | 5,000 | 2,500 | 7,500 |
+| 100,001 – 200,000 | 5,000 | 3,500 | 8,500 |
+| 200,001 – 250,000 | 5,000 | 4,000 | 9,000 |
+| 250,001 – 300,000 | 6,000 | 4,000 | 10,000 |
+| 300,001 – 500,000 | 6,000 | 5,000 | 11,000 |
+| 500,001 – 1,000,000 | 9,000 | 6,000 | 15,000 |
+| 1,000,001 – 2,000,000 | 13,500 | 8,000 | 21,500 |
+| 2,000,001 – 50,000,000 | 16,500 | 9,000 | 25,500 |
 
-The wallet pays the amount plus the business's share. "All" in the withdraw window works out the most
-that can be sent so the wallet ends at 0. If Marz reports a different charge, the split is redone and
-the wallet is corrected. On failure, everything goes back to the wallet. MegaPOS's share comes out of
-the shared Marz account. It's recorded on each withdrawal (`platformShare`) and shown in Transactions.
+Change MegaPOS's part with `PLATFORM_BANK_FEE_TIERS` (JSON `[{"max":100000,"charge":2500},…,{"max":null,"charge":9000}]`).
+**Till mobile money:** customer pays the cart + about 4% (MegaPOS 1% + 3% for the payment service).
+`POS_MOMO_FEE_TIERS` / `POS_MOMO_MIN_FEE` change MegaPOS's part.
 
 **Reports → Profit & Dead Stock.** Revenue, cost, gross profit and margin from till sales, by
 product, category, cashier, store, hour and day. Also lists low-margin products and dead stock

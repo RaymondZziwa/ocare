@@ -266,6 +266,7 @@ export class AuthService {
           hasAccess: true,
           isActive: true,
           branchId: true,
+          passwordChangedAt: true,
           //roleId: true,
           branch: {
             select: {
@@ -295,10 +296,17 @@ export class AuthService {
         hasAccess: user.hasAccess,
         isActive: user.isActive,
         branch: user.branch || null,
+        passwordChangedAt: user.passwordChangedAt,
       };
     } catch {
       return null;
     }
+  }
+
+  /** Tokens issued before the last password change are no longer accepted. */
+  tokenStillValid(user: { passwordChangedAt?: Date | null } | null, iat?: number) {
+    if (!user?.passwordChangedAt || !iat) return true;
+    return iat * 1000 >= new Date(user.passwordChangedAt).getTime() - 2000;
   }
 
   //App Auth

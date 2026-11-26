@@ -76,7 +76,7 @@ export class TransferMailService {
       ${row('Bank', bank)}
       ${row('Account number', acc)}
       ${w.channel?.accountName ? row('Account name', w.channel.accountName) : ''}
-      ${serviceCharge ? row('Service charge', ugx(serviceCharge)) : ''}
+      ${serviceCharge ? row('Bank charges', ugx(serviceCharge)) : ''}
       ${row('From wallet', w.wallet?.name || '—')}
       ${row('Completed', when)}
       ${row('Type', w.scheduled ? 'Automatic withdrawal' : 'Withdrawal')}

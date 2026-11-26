@@ -9,66 +9,76 @@ import { TransferMailService } from './transfer-mail.service';
 const num = (v: any) => Number(v ?? 0) || 0;
 const MOMO_MIN = 500;
 const MOMO_MAX = 10_000_000;
-const BANK_MIN = 2_500;
+/** Smallest bank transfer (BANK_MIN_AMOUNT, default UGX 50,000). */
+export const BANK_MIN = Math.max(2_500, Math.round(Number(process.env.BANK_MIN_AMOUNT ?? 50_000)) || 50_000);
 const BILL_MIN = 1_000;
 export const BILL_UTILITIES = ['LIGHT', 'NWSC', 'DSTV', 'GOTV'] as const;
 export type BillUtility = (typeof BILL_UTILITIES)[number];
-/** Extra MegaPOS fee on every bank transfer (PLATFORM_BANK_TRANSFER_FEE, default 0 — the charge is shared instead). */
-export const platformBankFee = () => {
-  const v = Number(process.env.PLATFORM_BANK_TRANSFER_FEE ?? 0);
-  return Number.isFinite(v) && v >= 0 ? Math.round(v) : 0;
-};
 
-/** Marz's bank transfer charges by amount (UGX). Override with MARZ_BANK_TRANSFER_TIERS as JSON [{"max":250000,"charge":5000},…]. */
-export const BANK_TIERS: { max: number; charge: number }[] = (() => {
+const tiersFromEnv = (name: string, fallback: { max: number; charge: number }[]) => {
   try {
-    const t = JSON.parse(process.env.MARZ_BANK_TRANSFER_TIERS || '');
-    if (Array.isArray(t) && t.length) return t.map((x: any) => ({ max: Number(x.max), charge: Number(x.charge) })).sort((x, y) => x.max - y.max);
+    const t = JSON.parse(process.env[name] || '');
+    if (Array.isArray(t) && t.length)
+      return t.map((x: any) => ({ max: x.max == null ? Infinity : Number(x.max), charge: Math.max(0, Number(x.charge) || 0) })).sort((x, y) => x.max - y.max);
   } catch {
     /* use the standard table */
   }
-  return [
-    { max: 250_000, charge: 5_000 },
-    { max: 500_000, charge: 6_000 },
-    { max: 1_000_000, charge: 9_000 },
-    { max: 2_000_000, charge: 13_500 },
-    { max: 50_000_000, charge: 16_500 },
-  ];
-})();
-/** MegaPOS pays this share of the Marz charge (default 30%)… */
-export const PLATFORM_CHARGE_SHARE = Math.min(1, Math.max(0, Number(process.env.PLATFORM_CHARGE_SHARE ?? 0.3)));
-/** …but only on transfers up to this amount (default UGX 500,000); above it the business pays the whole charge. */
-export const PLATFORM_SHARE_UP_TO = Number(process.env.PLATFORM_SHARE_UP_TO ?? 500_000);
+  return fallback;
+};
+const pick = (tiers: { max: number; charge: number }[], amount: number) => (tiers.find((t) => amount <= t.max) || tiers[tiers.length - 1]).charge;
+
+/** Marz's bank transfer charges by amount (UGX). Override with MARZ_BANK_TRANSFER_TIERS. */
+export const BANK_TIERS = tiersFromEnv('MARZ_BANK_TRANSFER_TIERS', [
+  { max: 250_000, charge: 5_000 },
+  { max: 500_000, charge: 6_000 },
+  { max: 1_000_000, charge: 9_000 },
+  { max: 2_000_000, charge: 13_500 },
+  { max: 50_000_000, charge: 16_500 },
+]);
+/** MegaPOS's fee on each bank transfer, by amount (UGX). Override with PLATFORM_BANK_FEE_TIERS. */
+export const PLATFORM_FEE_TIERS = tiersFromEnv('PLATFORM_BANK_FEE_TIERS', [
+  { max: 100_000, charge: 2_500 },
+  { max: 200_000, charge: 3_500 },
+  { max: 300_000, charge: 4_000 },
+  { max: 500_000, charge: 5_000 },
+  { max: 1_000_000, charge: 6_000 },
+  { max: 2_000_000, charge: 8_000 },
+  { max: Infinity, charge: 9_000 },
+]);
 
 /** Marz's charge for a bank transfer of this amount. */
-export const marzBankCharge = (amount: number) => (BANK_TIERS.find((t) => amount <= t.max) || BANK_TIERS[BANK_TIERS.length - 1]).charge;
+export const marzBankCharge = (amount: number) => pick(BANK_TIERS, amount);
+/** MegaPOS's fee for a bank transfer of this amount. */
+export const platformBankFee = (amount = 0) => pick(PLATFORM_FEE_TIERS, amount);
+
+/** The business pays the whole Marz charge (MegaPOS's fee is added separately). */
+export const splitBankCharge = (amount: number, charge = marzBankCharge(amount)) => ({ charge, business: charge, platform: 0 });
+
+/** Everything the business pays on a transfer of this amount: the "bank charges" it sees. */
+export const bankServiceCharge = (amount: number) => marzBankCharge(amount) + platformBankFee(amount);
+
+/** Amount bands where the service charge doesn't change (for "All" and the Portal's table). */
+const bands = () => {
+  const edges = [...new Set([...BANK_TIERS, ...PLATFORM_FEE_TIERS].map((t) => t.max).filter((m) => Number.isFinite(m)))].sort((a, b) => a - b);
+  const out: { min: number; max: number; charge: number }[] = [];
+  let lo = BANK_MIN;
+  for (const e of edges) {
+    if (e < lo) continue;
+    out.push({ min: lo, max: e, charge: bankServiceCharge(e) });
+    lo = e + 1;
+  }
+  return out;
+};
 
 /** Service charge the business pays, by transfer amount (what the Portal shows). */
-export const chargeTable = () => {
-  let lo = 2_500;
-  return BANK_TIERS.map((t) => {
-    const row = { max: t.max, charge: Math.max(splitBankCharge(lo).business, splitBankCharge(t.max).business) };
-    lo = t.max + 1;
-    return row;
-  });
-};
+export const chargeTable = () => bands().map((b) => ({ max: b.max, charge: b.charge }));
 
-/** How a Marz charge is split between the business (from its wallet) and MegaPOS. */
-export const splitBankCharge = (amount: number, charge = marzBankCharge(amount)) => {
-  const platform = amount <= PLATFORM_SHARE_UP_TO ? Math.round(charge * PLATFORM_CHARGE_SHARE) : 0;
-  return { charge, business: charge - platform, platform };
-};
-
-/** The most that can be sent from a balance once the business's share of the charge (and any fee) comes off. */
-export const maxBankAmount = (balance: number, fee = platformBankFee()) => {
+/** The most that can be sent from a balance once the service charge comes off. */
+export const maxBankAmount = (balance: number) => {
   let best = 0;
-  let lo = 2_500;
-  for (const t of BANK_TIERS) {
-    // the business's share is the same across a tier; take the larger of its two ends to be safe
-    const share = Math.max(splitBankCharge(lo).business, splitBankCharge(t.max).business);
-    const cand = Math.min(t.max, Math.floor(balance - fee - share));
-    if (cand >= lo) best = Math.max(best, cand);
-    lo = t.max + 1;
+  for (const b of bands()) {
+    const cand = Math.min(b.max, Math.floor(balance - b.charge));
+    if (cand >= b.min) best = Math.max(best, cand);
   }
   return best;
 };
@@ -173,9 +183,9 @@ export class PayoutsService implements OnModuleInit {
     if (!wallet || !channel) throw new NotFoundException('Choose the wallet and channel.');
     const isBank = channel.type === 'BANK_TRANSFER';
     const balance = num(wallet.balance);
-    const platformFee = isBank ? platformBankFee() : 0;
-    const maxAmount = isBank ? maxBankAmount(balance, platformFee) : Math.min(Math.floor(balance), MOMO_MAX);
-    const atMax = isBank && maxAmount > 0 ? splitBankCharge(maxAmount) : { charge: 0, business: 0, platform: 0 };
+    const maxAmount = isBank ? maxBankAmount(balance) : Math.min(Math.floor(balance), MOMO_MAX);
+    const platformFee = 0; // included in the service charge below
+    const atMax = isBank && maxAmount > 0 ? { business: bankServiceCharge(maxAmount) } : { business: 0 };
     return {
       status: 200,
       message: 'ok',
@@ -206,13 +216,13 @@ export class PayoutsService implements OnModuleInit {
     if (isMomo && (amount < MOMO_MIN || amount > MOMO_MAX))
       throw new BadRequestException(`Mobile money withdrawals must be between UGX ${MOMO_MIN.toLocaleString()} and ${MOMO_MAX.toLocaleString()}.`);
     if (!isMomo && amount < BANK_MIN) throw new BadRequestException(`Bank transfers must be at least UGX ${BANK_MIN.toLocaleString()}.`);
-    const platformFee = isMomo ? 0 : platformBankFee();
+    const platformFee = isMomo ? 0 : platformBankFee(amount);
     const split = isMomo ? { charge: 0, business: 0, platform: 0 } : splitBankCharge(amount);
     if (num(wallet.balance) < amount + platformFee + split.business)
       throw new BadRequestException(
         isMomo
           ? `Not enough money in "${wallet.name}" (balance UGX ${num(wallet.balance).toLocaleString()}).`
-          : `Not enough money in "${wallet.name}": UGX ${amount.toLocaleString()} + bank charge UGX ${split.business.toLocaleString()}${platformFee ? ` + fee UGX ${platformFee.toLocaleString()}` : ''} is more than the balance (UGX ${num(wallet.balance).toLocaleString()}).`,
+          : `Not enough money in "${wallet.name}": UGX ${amount.toLocaleString()} + bank charges UGX ${(split.business + platformFee).toLocaleString()} is more than the balance (UGX ${num(wallet.balance).toLocaleString()}).`,
       );
     if (!isMomo) {
       const busy = await this.prisma.withdrawHistory.findFirst({
@@ -243,15 +253,9 @@ export class PayoutsService implements OnModuleInit {
         },
       });
       await this.debit(tx, wallet.id, amount, `withdraw:${w.id}`, `${dto.scheduled ? 'Automatic withdrawal' : 'Withdrawal'} to ${channel.name}${channel.accountName ? ` (${channel.accountName})` : ''}`);
-      if (split.business > 0)
-        await this.debit(
-          tx,
-          wallet.id,
-          split.business,
-          `withdraw-fee:${w.id}`,
-          `Service charge · bank transfer to ${channel.name}`,
-        );
-      if (platformFee > 0) await this.debit(tx, wallet.id, platformFee, `withdraw-platform-fee:${w.id}`, `Bank transfer fee · ${channel.name}`);
+      // One "Bank charges" line for the pharmacy (the transfer charge + MegaPOS's fee, recorded separately)
+      if (split.business + platformFee > 0)
+        await this.debit(tx, wallet.id, split.business + platformFee, `withdraw-fee:${w.id}`, `Bank charges · transfer to ${channel.name}`);
       return w;
     });
 
@@ -296,8 +300,8 @@ export class PayoutsService implements OnModuleInit {
       if (diff !== 0) {
         await this.prisma.$transaction((tx: any) =>
           diff > 0
-            ? this.debit(tx, wallet.id, diff, `withdraw-fee-adjust:${record.id}`, `Service charge adjustment · bank transfer`, true)
-            : this.credit(tx, wallet.id, -diff, `withdraw-fee-adjust:${record.id}`, `Service charge adjustment · bank transfer`),
+            ? this.debit(tx, wallet.id, diff, `withdraw-fee-adjust:${record.id}`, `Bank charges adjustment`, true)
+            : this.credit(tx, wallet.id, -diff, `withdraw-fee-adjust:${record.id}`, `Bank charges adjustment`),
         );
       }
       if (bank.status !== 'pending') await this.settleWithdraw(record.id, bank.status);

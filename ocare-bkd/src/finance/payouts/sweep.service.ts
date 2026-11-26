@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { PayoutsService } from './payouts.service';
+import { BANK_MIN, PayoutsService } from './payouts.service';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const num = (v: any) => Number(v ?? 0) || 0;
@@ -127,7 +127,7 @@ export class SweepService implements OnModuleInit, OnModuleDestroy {
     if (!c.sweepWalletId || !c.sweepChannelId) return 'Not set up (choose a wallet and a channel).';
     const q = (await this.payouts.quote(c.sweepWalletId, c.sweepChannelId)).data;
     const amount = Math.floor((q.maxAmount - num(c.sweepKeepAmount)) / 100) * 100; // round down to 100s
-    const min = Math.max(num(c.sweepMinAmount), q.type === 'BANK_TRANSFER' ? 2500 : 500);
+    const min = Math.max(num(c.sweepMinAmount), q.type === 'BANK_TRANSFER' ? BANK_MIN : 500);
     if (amount < min) return `Skipped: UGX ${Math.max(0, amount).toLocaleString()} available after fees is below the minimum of UGX ${min.toLocaleString()}.`;
     try {
       const res = await this.payouts.withdraw(

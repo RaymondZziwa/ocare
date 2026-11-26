@@ -674,8 +674,11 @@ model Employee {
   branch    Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
   hasAccess Boolean  @default(false)
   isActive  Boolean  @default(true)
+  passwordChangedAt DateTime? // sessions issued before this are rejected
   updatedAt DateTime @updatedAt
   createdAt DateTime @default(now())
+
+  passwordResets StaffPasswordReset[]
 
   // Relations
   //EmailVerification             EmailVerification[]
@@ -1731,4 +1734,19 @@ model ExpenseCategoryRecord {
   expenses    branchExpense[]
 
   @@map("expense_categories")
+}
+
+/// "Forgot password" links for staff (only a hash of the token is stored)
+model StaffPasswordReset {
+  id         String    @id @default(uuid())
+  employeeId String
+  employee   Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  usedAt     DateTime?
+  requestIp  String?
+  createdAt  DateTime  @default(now())
+
+  @@index([employeeId, createdAt])
+  @@map("staff_password_resets")
 }
